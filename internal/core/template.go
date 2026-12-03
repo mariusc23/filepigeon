@@ -77,7 +77,7 @@ func (t Template) Fields() []string {
 
 type Values map[string]string
 
-var BuiltinFields = []string{"name", "ext", "category", "created", "modified", "now", "source"}
+var BuiltinFields = []string{"name", "ext", "category", "created", "modified", "now", "source", "taken"}
 
 func builtinValues(f File, category string, now time.Time) Values {
 	return Values{

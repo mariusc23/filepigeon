@@ -24,6 +24,31 @@ func (a *app) daemonInfoPath() string {
 	return filepath.Join(filepath.Dir(a.statePath), "daemon.json")
 }
 
+var errLocked = errors.New("locked")
+
+// lockDaemon makes sure that one daemon at most runs on a state database. The
+// kernel drops the lock when the process ends, so a crash leaves no stale lock.
+func (a *app) lockDaemon() (func(), error) {
+	unlock, err := lockFile(filepath.Join(filepath.Dir(a.statePath), "daemon.lock"))
+	if errors.Is(err, errLocked) {
+		where := "another filepigeon serve or watch"
+		if info, err := a.readDaemonInfo(); err == nil {
+			where += fmt.Sprintf(" (PID %d, %s)", info.PID, info.Addr)
+		}
+		return nil, fmt.Errorf("%s already runs on %s; stop it first", where, a.statePath)
+	}
+	return unlock, err
+}
+
+func (a *app) daemonLocked() bool {
+	unlock, err := lockFile(filepath.Join(filepath.Dir(a.statePath), "daemon.lock"))
+	if err != nil {
+		return errors.Is(err, errLocked)
+	}
+	unlock()
+	return false
+}
+
 func (a *app) writeDaemonInfo(addr string) error {
 	data, err := json.Marshal(daemonInfo{Addr: addr, PID: os.Getpid()})
 	if err != nil {
@@ -55,12 +80,21 @@ type client struct {
 	http  *http.Client
 }
 
-// daemon returns a client for the running serve, or nil when serve does not
-// run or --no-daemon is set.
-func (a *app) daemon(ctx context.Context) *client {
+// daemon returns a client for the running daemon, or nil when no daemon runs
+// or --no-daemon is set. A daemon that runs but does not answer is an error,
+// because a change made here could then race with its runs.
+func (a *app) daemon(ctx context.Context) (*client, error) {
 	if a.noDaemon {
-		return nil
+		return nil, nil
 	}
+	c := a.reachDaemon(ctx)
+	if c == nil && a.daemonLocked() {
+		return nil, errors.New("a filepigeon daemon runs but its API does not answer; wait, stop it, or use --no-daemon")
+	}
+	return c, nil
+}
+
+func (a *app) reachDaemon(ctx context.Context) *client {
 	info, err := a.readDaemonInfo()
 	if err != nil || info.Addr == "" {
 		return nil
@@ -117,7 +151,7 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("filepigeon serve at %s: %w", c.base, err)
+		return fmt.Errorf("filepigeon daemon at %s: %w", c.base, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

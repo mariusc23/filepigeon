@@ -43,6 +43,12 @@ func Apply(plan Plan, j Journal, t Trash) (int, error) {
 				return i, fmt.Errorf("trash %s: %w", a.From, err)
 			}
 			a.To = to
+		case KindTag:
+			added, err := AddTags(a.From, a.Tags)
+			if err != nil {
+				return i, fmt.Errorf("tag %s: %w", a.From, err)
+			}
+			a.Tags = added
 		default:
 			return i, fmt.Errorf("unknown action %q", a.Kind)
 		}
@@ -76,6 +82,8 @@ func UndoPlan(j Journal, t Trash, planID string) (string, int, error) {
 			err = t.Restore(e.Action.To, e.Action.From)
 		case KindCopy:
 			_, err = t.Trash(e.Action.To)
+		case KindTag:
+			err = RemoveTags(e.Action.From, e.Action.Tags)
 		default:
 			err = Move(e.Action.To, e.Action.From)
 		}

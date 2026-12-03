@@ -1,0 +1,79 @@
+.editor { display: flex; flex-direction: column; }
+.head {
+  justify-content: space-between;
+  & :global(.path) { font-size: var(--text-xs); font-weight: 400; color: var(--muted-foreground); overflow-wrap: anywhere; }
+}
+.saved { display: inline-flex; align-items: center; gap: 0.375rem; font-size: var(--text-xs); color: var(--muted-foreground); white-space: nowrap; }
+.dirty { color: var(--warning); &::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; } }
+.body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  height: min(62vh, 42rem);
+  background: var(--card);
+}
+.code {
+  margin: 0;
+  padding: 0.75rem 0.75rem 2rem;
+  font: var(--text-xs)/1.7 var(--mono);
+  tab-size: 2;
+}
+.gutter {
+  composes: code;
+  overflow: hidden;
+  text-align: right;
+  color: var(--subtle);
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  border-right: 1px solid var(--border);
+  user-select: none;
+  min-width: 3.25rem;
+}
+.text {
+  composes: code;
+  border: 0;
+  resize: none;
+  color: var(--foreground);
+  background: transparent;
+  overflow: auto;
+  white-space: pre;
+  &:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ring) 50%, transparent); }
+}
+.foot {
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.error {
+  padding: 0.625rem 1rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+  background: var(--primary-wash);
+  color: var(--primary);
+  font-size: var(--text-sm);
+  & pre { margin: 0 0 0.375rem; font: var(--text-xs)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+.note {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--info-wash);
+  color: var(--info);
+  font-size: var(--text-sm);
+}
+.boxed { border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent); border-radius: var(--radius); }
+
+.preview { margin-top: 2rem; }
+.previewHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 0.75rem;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  & label { display: inline-flex; align-items: center; gap: 0.5rem; font-size: var(--text-sm); color: var(--muted-foreground); }
+  & select { max-width: 26rem; font-family: var(--mono); font-size: var(--text-xs); }
+}
+.result { margin-bottom: 0.5rem; }

@@ -145,14 +145,22 @@ Goal: filepigeon runs all the time and you review its plans in a browser.
   - history with undo for each plan;
   - models: provider status, and Ollama on `:11434` and LM Studio on
     `:1234` when they run.
-- [ ] Photos and screenshots: date taken from EXIF; screenshot detection by
-      name and image metadata. Reuse the date sources of `../pho` (XMP
-      sidecar, EXIF and QuickTime metadata, then the file name) instead of
-      writing new parsers.
-- [ ] Desktop archive: age rules use "date added" (Spotlight
-      `kMDItemDateAdded`) or mtime, because atime is not reliable.
-- [ ] Finder tags (macOS) and xattr tags (Linux) as a non-moving action.
-- [ ] Web rules editor with a live preview against a real folder.
+- [x] One daemon per state database: `watch` and `serve` share the runtime,
+      the API, config reload and a `flock` on `daemon.lock`.
+- [x] Screenshot detection: the macOS screen capture flag, localized
+      screenshot names, and the screenshot comment in PNG files.
+      `match: { screenshot: true }`.
+- [x] Photo dates: `{taken:yyyy-mm}` in templates, from pho's `extract`
+      package (XMP sidecar, EXIF and QuickTime metadata, then the file name).
+      A file without a date taken keeps its place.
+- [x] Desktop archive: `added` rules use Finder's Date Added on macOS
+      (`getattrlist`, `ATTR_CMN_ADDEDTIME`), so a file keeps no old date when
+      it moves. The starter config has a commented Desktop example.
+- [x] Finder tags (macOS) and `user.xdg.tags` (Linux) as an action:
+      `tag: [Receipts]`, alone or with a move. Undo removes only the tags
+      that the action added.
+- [x] Rules preview: the config editor plans a folder with the unsaved text,
+      with or without the model, and updates as you type.
 
 ## M3: desktop app (personal build)
 

@@ -199,3 +199,20 @@ func itoa(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestRenameMovesTagsAlong(t *testing.T) {
+	it := state.QueueItem{Actions: []core.Action{
+		{Kind: core.KindMove, From: "/in/a.pdf", To: "/out/a.pdf"},
+		{Kind: core.KindTag, From: "/out/a.pdf", To: "/out/a.pdf", Tags: []string{"Paper"}},
+	}}
+	if err := rename(&it, "b.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if it.Actions[0].To != "/out/b.pdf" || it.Actions[1].From != "/out/b.pdf" || it.Actions[1].To != "/out/b.pdf" {
+		t.Fatalf("actions = %+v", it.Actions)
+	}
+	tagOnly := state.QueueItem{Actions: []core.Action{{Kind: core.KindTag, From: "/in/a", To: "/in/a"}}}
+	if err := rename(&tagOnly, "b"); err == nil {
+		t.Fatal("want an error for a tag-only item")
+	}
+}

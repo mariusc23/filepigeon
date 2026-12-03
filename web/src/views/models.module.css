@@ -1,0 +1,26 @@
+.section + .section { margin-top: 1.5rem; }
+.section > h2 { margin-bottom: 0.5rem; }
+.row {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 0.75rem 1rem;
+  font-size: var(--text-sm);
+}
+.name { font-weight: 500; }
+.detail { display: grid; gap: 0.125rem; min-width: 0; color: var(--muted-foreground); & code { color: var(--foreground); overflow-wrap: anywhere; } }
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  &::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; }
+}
+.ok { color: var(--success); }
+.bad { color: var(--primary); }
+
+@media (max-width: 760px) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+}

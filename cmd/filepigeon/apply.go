@@ -17,6 +17,12 @@ func newApplyCmd(a *app) *cobra.Command {
 		Use:   "apply <plan.json>",
 		Short: "Apply every action in a plan written by `plan -o`, including the ones marked for review",
 		Args:  cobra.ExactArgs(1),
+		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if len(args) > 0 {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return []cobra.Completion{"json"}, cobra.ShellCompDirectiveFilterFileExt
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			data, err := os.ReadFile(args[0])
 			if err != nil {
@@ -31,7 +37,11 @@ func newApplyCmd(a *app) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			return applyPlan(cmd.Context(), cmd.OutOrStdout(), a.daemon(cmd.Context()), store, plan)
+			c, err := a.daemon(cmd.Context())
+			if err != nil {
+				return err
+			}
+			return applyPlan(cmd.Context(), cmd.OutOrStdout(), c, store, plan)
 		},
 	}
 }
@@ -42,7 +52,11 @@ func newUndoCmd(a *app) *cobra.Command {
 		Short: "Reverse the last applied plan",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if c := a.daemon(cmd.Context()); c != nil {
+			c, err := a.daemon(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if c != nil {
 				var res result
 				err := c.do(cmd.Context(), http.MethodPost, "/api/undo", nil, &res)
 				if isStatus(err, http.StatusConflict) {

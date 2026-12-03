@@ -40,6 +40,7 @@ type Server struct {
 	Addr    string
 	Trigger func(folder string) bool
 	Detect  func(ctx context.Context) []config.Server
+	Preview func(ctx context.Context, data []byte, folder string, useModel bool) (core.Plan, error)
 
 	configMu sync.Mutex
 }
@@ -69,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/config", s.putConfig)
 	api.HandleFunc("POST /api/config/set", s.setConfig)
 	api.HandleFunc("POST /api/config/providers", s.addProvider)
+	api.HandleFunc("POST /api/preview", s.preview)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -305,10 +307,18 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// rename changes the file name of the item's last action. The folder stays,
-// so a name from the UI cannot move a file somewhere else.
+// rename changes the file name of the item's last move or copy. The folder
+// stays, so a name from the UI cannot move a file somewhere else. Tag actions
+// after it follow the file to its new name.
 func rename(it *state.QueueItem, name string) error {
-	last := &it.Actions[len(it.Actions)-1]
+	n := len(it.Actions) - 1
+	for n >= 0 && it.Actions[n].Kind == core.KindTag {
+		n--
+	}
+	if n < 0 {
+		return errors.New("a tag action has no name")
+	}
+	last := &it.Actions[n]
 	if last.Kind == core.KindTrash {
 		return errors.New("a trash action has no name")
 	}
@@ -317,6 +327,9 @@ func rename(it *state.QueueItem, name string) error {
 		return fmt.Errorf("%q is not a valid file name", name)
 	}
 	last.To = filepath.Join(filepath.Dir(last.To), name)
+	for j := n + 1; j < len(it.Actions); j++ {
+		it.Actions[j].From, it.Actions[j].To = last.To, last.To
+	}
 	return nil
 }
 

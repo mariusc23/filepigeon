@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -192,7 +193,7 @@ func TestBuildHoldsRenameForReviewButMovesNow(t *testing.T) {
 		{Kind: KindMove, From: filepath.Join(src, "scan.pdf"), To: mid},
 		{Kind: KindMove, From: mid, To: filepath.Join(dest, "Finance", "Comcast invoice.pdf"), Review: true},
 	}
-	if !slices.Equal(plan.Actions, want) {
+	if !reflect.DeepEqual(plan.Actions, want) {
 		t.Fatalf("actions\n got %+v\nwant %+v", plan.Actions, want)
 	}
 	if got := plan.Auto().Actions; len(got) != 1 || got[0].Review {
@@ -431,7 +432,7 @@ func TestCopyPlanSkipsContentCopiedBeforeOrTwiceAndIgnoresTrashRules(t *testing.
 	for i := range plan.Actions {
 		plan.Actions[i].Hash = ""
 	}
-	if !slices.Equal(plan.Actions, want) {
+	if !reflect.DeepEqual(plan.Actions, want) {
 		t.Fatalf("actions\n got %+v\nwant %+v", plan.Actions, want)
 	}
 	if got := names(filesOf(plan.AlreadyCopied)); !slices.Equal(got, []string{"b.jpg", "c.jpg"}) {
@@ -543,5 +544,28 @@ func TestPlanGroupsChainedActionsByFile(t *testing.T) {
 	}
 	if !slices.Equal(sizes, []int{2, 1, 1}) {
 		t.Fatalf("group sizes %v", sizes)
+	}
+}
+
+func TestTakenIsReadOnlyForTemplatesThatUseIt(t *testing.T) {
+	calls := 0
+	taken := func(string, string) (time.Time, bool) {
+		calls++
+		return time.Date(2019, 8, 23, 14, 0, 0, 0, time.UTC), true
+	}
+	p := Planner{Dest: "/lib", Taken: taken, Rules: []Rule{
+		extRule("photos", ".jpg", Rule{Dir: MustTemplate("{taken:yyyy}/{taken:yyyy-mm}")}),
+		extRule("docs", ".txt", Rule{Dir: MustTemplate("Docs")}),
+	}}
+	d, err := p.Decide(context.Background(), File{Path: "/in/a.jpg", Type: "image/jpeg"})
+	if err != nil || d.Dir != "/lib/2019/2019-08" {
+		t.Fatalf("photo: %+v, %v", d, err)
+	}
+	if _, err := p.Decide(context.Background(), File{Path: "/in/a.txt"}); err != nil || calls != 1 {
+		t.Fatalf("calls = %d, %v", calls, err)
+	}
+	p.Taken = func(string, string) (time.Time, bool) { return time.Time{}, false }
+	if d, _ := p.Decide(context.Background(), File{Path: "/in/b.jpg"}); d.Dir != "" {
+		t.Fatalf("a photo without a date must stay: %+v", d)
 	}
 }

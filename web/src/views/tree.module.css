@@ -1,0 +1,40 @@
+.tree {
+  padding: 0.75rem 1rem 1rem;
+  font-size: var(--text-sm);
+  overflow-x: auto;
+}
+.list {
+  margin: 0 0 0 0.5rem;
+  padding: 0 0 0 0.875rem;
+  list-style: none;
+  border-left: 1px solid var(--border);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+.root { padding-left: 0; }
+.icon { flex: none; width: 0.875rem; height: 0.875rem; color: var(--subtle); }
+.dirName { color: var(--muted-foreground); font-weight: 500; }
+.counts {
+  display: inline-flex;
+  gap: 0.375rem;
+  margin-left: 0.25rem;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.sign { width: 0.75rem; text-align: center; font: 500 var(--text-sm) var(--mono); }
+.file { color: var(--foreground); }
+.note { color: var(--subtle); font-size: var(--text-xs); }
+
+.added { color: var(--success); }
+.removed { color: var(--primary); }
+.tagged { color: var(--info); }
+.row.added { background: var(--success-wash); }
+.row.removed { background: var(--primary-wash); & .file { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--primary) 45%, transparent); color: var(--muted-foreground); } }
+.list > li + li > .row:is(.added, .removed) { margin-top: 1px; }

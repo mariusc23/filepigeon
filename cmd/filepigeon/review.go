@@ -48,8 +48,9 @@ func newDecideCmd(a *app, verb, short string) *cobra.Command {
 	var all bool
 	var folder string
 	cmd := &cobra.Command{
-		Use:   verb + " [id...]",
-		Short: short,
+		Use:               verb + " [id...]",
+		Short:             short,
+		ValidArgsFunction: a.completeQueueIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) > 0) {
 				return errors.New("give item ids or --all")
@@ -67,7 +68,10 @@ func newDecideCmd(a *app, verb, short string) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "Nothing to "+verb+".")
 				return nil
 			}
-			c := a.daemon(cmd.Context())
+			c, err := a.daemon(cmd.Context())
+			if err != nil {
+				return err
+			}
 			if verb == "reject" {
 				if err := reject(cmd.Context(), c, store, items); err != nil {
 					return err
@@ -80,6 +84,7 @@ func newDecideCmd(a *app, verb, short string) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "every queued item")
 	cmd.Flags().StringVar(&folder, "folder", "", "with --all: only the items of this folder")
+	completeFlag(cmd, "folder", a.completeQueueFolders)
 	return cmd
 }
 
@@ -174,8 +179,11 @@ func printQueue(w io.Writer, items []state.QueueItem) {
 				id = strconv.FormatInt(it.ID, 10)
 			}
 			to := "→ " + rel(a.To)
-			if a.Kind == core.KindTrash {
+			switch a.Kind {
+			case core.KindTrash:
 				to = ""
+			case core.KindTag:
+				to = "+ " + strings.Join(a.Tags, ", ")
 			}
 			kind := string(a.Kind)
 			if a.Review {
@@ -197,11 +205,16 @@ func newPauseCmd(a *app, pause bool) *cobra.Command {
 		verb, short = "pause", "Pause folders, or every folder without arguments; a running daemon skips them"
 	}
 	return &cobra.Command{
-		Use:   verb + " [folder...]",
-		Short: short,
+		Use:               verb + " [folder...]",
+		Short:             short,
+		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			title := strings.ToUpper(verb[:1]) + verb[1:]
-			if c := a.daemon(cmd.Context()); c != nil {
+			c, err := a.daemon(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if c != nil {
 				paths := []string{""}
 				if len(args) > 0 {
 					paths = nil
@@ -272,10 +285,13 @@ func newStatusCmd(a *app) *cobra.Command {
 			}
 			defer store.Close()
 			out := cmd.OutOrStdout()
-			if c := a.daemon(cmd.Context()); c != nil {
-				fmt.Fprintf(out, "filepigeon serve runs at %s.\n", c.base)
-			} else {
-				fmt.Fprintln(out, "filepigeon serve does not run. Folders run only with `serve`, `watch` or `run`.")
+			switch info, _ := a.readDaemonInfo(); {
+			case a.reachDaemon(cmd.Context()) != nil:
+				fmt.Fprintf(out, "A filepigeon daemon (PID %d) runs at http://%s.\n", info.PID, info.Addr)
+			case a.daemonLocked():
+				fmt.Fprintln(out, "A filepigeon daemon runs, but its API does not answer.")
+			default:
+				fmt.Fprintln(out, "No filepigeon daemon runs. Folders run only with `serve`, `watch` or `run`.")
 			}
 			if all, err := store.Folder(state.AllFolders); err != nil {
 				return err

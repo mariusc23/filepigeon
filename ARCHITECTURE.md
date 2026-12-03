@@ -10,7 +10,7 @@ three share one Go core and one binary.
 |---|---|---|
 | Language | Go | Single static binary, easy cross-compilation, good fit for daemons. |
 | CLI | `spf13/cobra` | Subcommands, help, and shell completion. |
-| Web UI | Plain HTML, CSS and ES modules in `web/dist`, embedded with `go:embed`. No build step. | `go build` makes the whole product. The UI is a few views over a JSON API, so a framework would add a Node toolchain and little else. |
+| Web UI | Preact and TypeScript in `web/src`, bundled by esbuild into `web/dist`, embedded with `go:embed`. CSS modules and custom properties for styles. | Preact updates only what changed, so a live refresh keeps focus, edits and open sections, and it escapes text. Preact is the only runtime dependency, vendored with its types. esbuild runs from Go, so a build needs no Node. |
 | Desktop | Wails v3 (tray + window) | Uses the system webview and renders the same SPA. |
 | File watching | `fsnotify` + periodic reconcile scan | Watchers drop events. The scan is the source of truth. |
 | LLM | One OpenAI-compatible client with JSON-schema output | Ollama, LM Studio, llama.cpp, vLLM and OpenRouter all accept it. Native SDKs come later if a provider needs them. |
@@ -30,7 +30,9 @@ internal/state/     SQLite: journal, LLM cache, review queue, folder state
 internal/trash/     macOS /usr/bin/trash (keeps Put Back), freedesktop trash
 internal/daemon/    folder watcher, run queue and schedules
 internal/server/    HTTP API, token auth, event stream
-web/dist/           the web UI, embedded in the binary
+web/src/            the web UI source: TSX views, CSS modules, tokens.css
+web/vendor/preact/  Preact runtime and types, copied from the npm package
+web/dist/           the bundle that the binary embeds, committed
 desktop/            Wails v3 shell (not created yet)
 ```
 
@@ -56,18 +58,40 @@ scan ─▶ extract ─▶ classify (rules, then LLM) ─▶ Plan ─▶ review 
    LLM's category (`match: { category: Finance }`). The planner asks the
    model only when a category rule's other conditions match, and asks for
    the category and every field the remaining rules can use in one call.
+5. **Tags do not move files.** A tag action has `To` equal to `From`, so it
+   chains with the moves before and after it, and a queue item, a rename in
+   review and undo treat it like any other step. The journal keeps the tags
+   that the action added, not the tags that it asked for, so undo leaves
+   tags that the file had before.
+6. **File signals come from the system.** "Added" is Finder's Date Added on
+   macOS (`ATTR_CMN_ADDEDTIME`), which changes when a file moves, and the
+   birth time on Linux. A screenshot is an image with the macOS screen
+   capture flag, a screenshot name, or the screenshot comment that macOS
+   writes into PNG files, which survives a rename. The date taken of a
+   photo or video comes from `github.com/mariusc23/pho/extract`, and the
+   planner reads it only for templates that use `{taken}`, because it opens
+   the file.
 
 ## Processes
 
-Only one process may own the watchers. `serve` writes its address and PID
-to `daemon.json` next to the state database and removes the file when it
-stops. CLI commands that change files or state (`review approve` and
-`reject`, `pause`, `resume`, `run`, `undo`, `apply`, `plan --apply`) read
-that file, check `/api/health` with a one-second timeout, and send the change
-to serve with the bearer token. When serve does not answer, or with
-`--no-daemon`, they do the work in their own process. Reads (`review`,
-`status`, `plan`) always use the state database directly. `watch` refuses to
-start while serve runs.
+Only one process may own the watchers. `serve` and `watch` are the same
+daemon: `watch` runs chosen folders in the foreground and serves the API on a
+random loopback port, `serve` runs every folder on a fixed address.
+
+- **One daemon.** A daemon holds an exclusive `flock` on `daemon.lock` next
+  to the state database. A second `serve` or `watch` fails at once. The
+  kernel drops the lock when the process ends, so a crash leaves no stale
+  lock.
+- **CLI routing.** The daemon writes its address and PID to `daemon.json`
+  and removes the file when it stops. CLI commands that change files or
+  state (`review approve` and `reject`, `pause`, `resume`, `run`, `undo`,
+  `apply`, `plan --apply`) read that file, check `/api/health` with a
+  one-second timeout, and send the change with the bearer token. With no
+  daemon, they work in their own process; a local `run` takes the daemon
+  lock. A daemon that holds the lock but does not answer is an error, so
+  that a local change cannot race with its runs. `--no-daemon` skips the
+  daemon. Reads (`review`, `status`, `plan`) use the state database
+  directly.
 
 The CLI and the daemon share the SQLite state:
 
@@ -88,7 +112,7 @@ The CLI and the daemon share the SQLite state:
 - **File lock.** In serve, one mutex covers every change to files: the apply
   step of a daemon run, and the API's approve, apply and undo. Planning,
   with its LLM calls, runs outside the lock.
-- **Config reload.** serve watches the config's folder, because editors save
+- **Config reload.** The daemon watches the config's folder, because editors save
   by renaming a new file over the old one. When the content hash changes, it
   parses and validates the file, builds the folders, stops the old daemon and
   starts a new one. An invalid file leaves the old daemon running and sends a
@@ -125,6 +149,10 @@ The CLI and the daemon share the SQLite state:
   round trip through `yaml.Node` would remove blank lines and comment
   alignment. Layouts that such an edit cannot change safely, such as flow
   mappings, get an error that points to the editor.
+- **Preview.** `/api/preview` parses and validates the editor's text, plans
+  one folder with it, and returns the plan without applying it. Without the
+  model, rules that need a category do not match; with it, answers come
+  from the LLM cache when they can.
 - **Trust.** The token gives full control of the user's files: `/api/apply`
   runs any plan, and the config chooses which folders run. The token has the
   same trust as the user's shell.
@@ -135,6 +163,52 @@ The CLI and the daemon share the SQLite state:
   unreliable prompts.
 - **Linux:** the same binary runs as a systemd user service. The desktop app
   connects to it.
+
+## Web UI build
+
+- **Build.** `go generate ./web` (or `mise run ui:build`) runs `web/build`,
+  which calls the esbuild Go API. esbuild is a module dependency of that
+  command only, not of the filepigeon binary.
+- **Committed output.** `web/dist` is in git, so `go build` and
+  `go install` work from a clean checkout. `TestDistMatchesSource` builds in
+  memory and fails if `web/dist` is out of date.
+- **Types.** `mise run ui:check` runs TypeScript (`tsc -p web`). The build
+  does not need it. Node and TypeScript come from `mise.toml`.
+- **Styles.** `tokens.css` holds the palette, type and sizes as custom
+  properties, with a dark set for `prefers-color-scheme: dark`. The colors
+  are Uplift's, as in minuteheap and sendcrate. `base.css` holds the global
+  element styles and the shared classes (`frame`, `rows`, `empty`, `tag`). Each view has a CSS
+  module. esbuild renames the classes of a module, and leaves custom
+  properties as they are, so the tokens apply everywhere.
+- **Fonts.** Roboto (body) and Bitter (headings) come from the
+  `@fontsource/roboto` and `@fontsource/bitter` npm packages (OFL-1.1). The
+  latin and latin-ext `woff2` files are in `web/vendor/fonts`, with their
+  licenses. The build copies them into `web/dist/fonts` with a content hash,
+  so the UI needs no network. To upgrade, download the packages, check the
+  integrity hash, and copy the same files.
+- **Development.** `mise run ui:dev` rebuilds on change. `serve --ui-dir
+  web/dist` (a hidden flag) serves the files from disk, so a reload shows
+  the new build without a new binary.
+- **Upgrade Preact.** Download the package from the npm registry, check its
+  integrity hash, and copy the same files into `web/vendor/preact`.
+
+## Shell completion
+
+`filepigeon completion zsh` (or `bash`, `fish`, `powershell`) prints the
+script; in zsh, `source <(filepigeon completion zsh)`. The script calls the
+binary for each completion, so the values come from the current state:
+
+- Folder arguments and `--dest` complete directories only. `--config`
+  completes YAML files, `--state` `.db` files, `apply` JSON files.
+- `--model` lists the chat models at `--llm-url` (the default URL when the
+  flag is not given), with the key from `$FILEPIGEON_LLM_API_KEY`. The
+  request has a one-second timeout, because the shell waits for it.
+- `--llm-url` offers the provider URLs from the config and the LM Studio and
+  Ollama defaults.
+- `review approve` and `reject` complete queued item IDs with the file name,
+  and `--folder` the folders that have queued items. A completion reads the
+  state database only when it exists, so it never creates one.
+- Other flags and commands without arguments complete nothing.
 
 ## Known gaps
 
@@ -152,9 +226,9 @@ The CLI and the daemon share the SQLite state:
   and need OCR or a vision model.
 - Copy mode treats two files as the same when size, first MiB and last MiB
   match. Two large files that differ only in the middle count as one.
-- `watch` refuses to start while serve runs, but serve does not see a
-  running `watch`, and two `watch` processes do not see each other. Without
-  serve, CLI changes do not lock against a `watch` run.
-- `watch` reads the config once. Restart it after a change.
+- On systems without `flock` (Windows), nothing stops two daemons.
+- `github.com/mariusc23/pho` is a private module. A build needs git access
+  to it and `GOPRIVATE`, which `mise.toml` sets, so that Go skips the public
+  proxy and checksum database.
 - Undo of an approved rename in an `auto` folder does not queue it again,
   because the file is in a subfolder that the scan does not visit.

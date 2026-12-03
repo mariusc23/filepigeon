@@ -10,3 +10,5 @@ import (
 func platformSignals(string, os.FileInfo) (time.Time, string) {
 	return time.Time{}, ""
 }
+
+func screenCaptureFlag(string) bool { return false }

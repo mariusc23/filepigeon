@@ -177,7 +177,10 @@ func TestMatchers(t *testing.T) {
 		ModTime: old,
 		Type:    "image/png",
 		Source:  "https://secure.chase.com/statements/1",
+
+		Screenshot: true,
 	}
+	yes, no := true, false
 	cases := []struct {
 		name  string
 		match Match
@@ -194,6 +197,8 @@ func TestMatchers(t *testing.T) {
 		{"age default is at least", Match{Age: "7d"}, true},
 		{"age below", Match{Age: "<1w"}, false},
 		{"all conditions must hold", Match{Ext: StringList{"png"}, Size: ">1GB"}, false},
+		{"screenshot", Match{Screenshot: &yes}, true},
+		{"not a screenshot", Match{Screenshot: &no}, false},
 	}
 	for _, c := range cases {
 		if got := compile(t, c.match)(file); got != c.want {

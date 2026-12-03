@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS llm_cache (
 );`,
 	`ALTER TABLE journal ADD COLUMN hash TEXT NOT NULL DEFAULT '';
 CREATE INDEX journal_copy_hash ON journal (hash) WHERE kind = 'copy';`,
+	`ALTER TABLE journal ADD COLUMN tags TEXT NOT NULL DEFAULT '';`,
 	`CREATE TABLE queue (
 	id      INTEGER PRIMARY KEY,
 	folder  TEXT NOT NULL,
@@ -101,8 +103,8 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Record(planID string, a core.Action) error {
 	_, err := s.db.Exec(
-		`INSERT INTO journal (plan_id, at, kind, from_path, to_path, reason, hash) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		planID, time.Now().UTC().Format(time.RFC3339Nano), string(a.Kind), a.From, a.To, a.Reason, a.Hash,
+		`INSERT INTO journal (plan_id, at, kind, from_path, to_path, reason, hash, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		planID, time.Now().UTC().Format(time.RFC3339Nano), string(a.Kind), a.From, a.To, a.Reason, a.Hash, joinTags(a.Tags),
 	)
 	return err
 }
@@ -118,7 +120,7 @@ func (s *Store) Pending(planID string) (string, []core.JournalEntry, error) {
 		}
 	}
 	rows, err := s.db.Query(
-		`SELECT id, kind, from_path, to_path, reason FROM journal WHERE plan_id = ? AND reverted = 0 ORDER BY id`, planID)
+		`SELECT id, kind, from_path, to_path, reason, tags FROM journal WHERE plan_id = ? AND reverted = 0 ORDER BY id`, planID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -126,11 +128,12 @@ func (s *Store) Pending(planID string) (string, []core.JournalEntry, error) {
 	var entries []core.JournalEntry
 	for rows.Next() {
 		e := core.JournalEntry{PlanID: planID}
-		var kind string
-		if err := rows.Scan(&e.ID, &kind, &e.Action.From, &e.Action.To, &e.Action.Reason); err != nil {
+		var kind, tags string
+		if err := rows.Scan(&e.ID, &kind, &e.Action.From, &e.Action.To, &e.Action.Reason, &tags); err != nil {
 			return "", nil, err
 		}
 		e.Action.Kind = core.Kind(kind)
+		e.Action.Tags = splitTags(tags)
 		entries = append(entries, e)
 	}
 	return planID, entries, rows.Err()
@@ -162,4 +165,15 @@ func (s *Store) CachePut(key string, value []byte) error {
 		key, value, time.Now().UTC().Format(time.RFC3339Nano),
 	)
 	return err
+}
+
+// Tag names cannot hold a line break: Finder uses it to separate the name from
+// the color, so a line break is a safe separator in the journal.
+func joinTags(tags []string) string { return strings.Join(tags, "\n") }
+
+func splitTags(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
 }

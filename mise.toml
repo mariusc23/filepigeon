@@ -1,2 +1,22 @@
 [tools]
 go = "1.27.4"
+node = "26.14.0"
+"npm:typescript" = "7.0.2"
+
+[env]
+# pho is a private module: fetch it with your git credentials, and skip
+# the public checksum database, which cannot read it.
+GOPRIVATE = "github.com/mariusc23/pho"
+
+[tasks."ui:build"]
+description = "Bundle web/src into web/dist"
+run = "go generate ./web"
+
+[tasks."ui:dev"]
+description = "Rebuild the web UI on change; run serve with --ui-dir web/dist to use it"
+dir = "web"
+run = "go run ./build -watch"
+
+[tasks."ui:check"]
+description = "Type-check the web UI"
+run = "tsc -p web"

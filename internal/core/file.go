@@ -25,6 +25,10 @@ type File struct {
 	Bundle  bool
 	Type    string
 	Source  string
+	// Screenshot is true for an image that a screenshot tool made: it has
+	// the macOS screen capture flag, a screenshot name, or the screenshot
+	// comment that macOS writes into PNG files.
+	Screenshot bool
 }
 
 func (f File) Name() string { return filepath.Base(f.Path) }
@@ -139,6 +143,7 @@ func Stat(path string) (File, error) {
 		if m, err := mimetype.DetectFile(path); err == nil {
 			f.Type = m.String()
 		}
+		f.Screenshot = isScreenshot(path, f.Name(), f.Type)
 	}
 	return f, nil
 }

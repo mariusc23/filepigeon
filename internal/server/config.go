@@ -135,3 +135,30 @@ func (s *Server) editConfig(w http.ResponseWriter, r *http.Request, version stri
 	}
 	writeJSON(w, resp)
 }
+
+type previewRequest struct {
+	YAML   string `json:"yaml"`
+	Folder string `json:"folder"`
+	Model  bool   `json:"model"`
+}
+
+func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
+	var req previewRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if s.Preview == nil {
+		writeError(w, http.StatusNotImplemented, errors.New("preview is not available"))
+		return
+	}
+	plan, err := s.Preview(r.Context(), []byte(req.YAML), req.Folder, req.Model)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"groups":         nonNil(plan.Groups()),
+		"skipped":        nonNil(plan.Skipped),
+		"already_copied": nonNil(plan.AlreadyCopied),
+	})
+}

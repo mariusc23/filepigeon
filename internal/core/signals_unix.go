@@ -38,3 +38,13 @@ func downloadSource(path string) string {
 	}
 	return ""
 }
+
+func screenCaptureFlag(path string) bool {
+	data := getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture")
+	if data == nil {
+		return false
+	}
+	var v bool
+	_, err := plist.Unmarshal(data, &v)
+	return err == nil && v
+}

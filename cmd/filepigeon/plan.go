@@ -27,9 +27,10 @@ func newPlanCmd(a *app) *cobra.Command {
 		applyIt bool
 	)
 	cmd := &cobra.Command{
-		Use:   "plan [folder...]",
-		Short: "Show what would happen to the files in each folder",
-		Long:  "Show what would happen to the files in each folder. Without arguments, plan every folder in the config.",
+		Use:               "plan [folder...]",
+		Short:             "Show what would happen to the files in each folder",
+		Long:              "Show what would happen to the files in each folder. Without arguments, plan every folder in the config.",
+		ValidArgsFunction: completeDirs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := a.loadConfig()
 			if err != nil {
@@ -82,7 +83,10 @@ func newPlanCmd(a *app) *cobra.Command {
 			if !applyIt {
 				return nil
 			}
-			c := a.daemon(cmd.Context())
+			c, err := a.daemon(cmd.Context())
+			if err != nil {
+				return err
+			}
 			for _, plan := range plans {
 				if err := applyPlan(cmd.Context(), cmd.ErrOrStderr(), c, store, plan.Auto()); err != nil {
 					return err
@@ -146,6 +150,8 @@ func printPlan(w io.Writer, folder config.Folder, p core.Plan) {
 		switch a.Kind {
 		case core.KindTrash:
 			fmt.Fprintf(tw, "  %s\t%s\t\t%s\n", verb, rel(a.From), a.Reason)
+		case core.KindTag:
+			fmt.Fprintf(tw, "  %s\t%s\t+ %s\t%s\n", verb, rel(a.From), strings.Join(a.Tags, ", "), a.Reason)
 		default:
 			fmt.Fprintf(tw, "  %s\t%s\t→ %s\t%s\n", verb, rel(a.From), rel(a.To), a.Reason)
 		}

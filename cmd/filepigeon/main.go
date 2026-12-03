@@ -19,6 +19,7 @@ import (
 	"github.com/mariusc23/filepigeon/internal/core"
 	"github.com/mariusc23/filepigeon/internal/extract"
 	"github.com/mariusc23/filepigeon/internal/llm"
+	"github.com/mariusc23/filepigeon/internal/photo"
 	"github.com/mariusc23/filepigeon/internal/state"
 	"github.com/mariusc23/filepigeon/internal/trash"
 )
@@ -47,7 +48,7 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage: true,
 	}
 	root.PersistentFlags().StringVar(&a.configPath, "config", "", "config file (default "+config.DefaultPath()+")")
-	root.PersistentFlags().BoolVar(&a.noDaemon, "no-daemon", false, "do not send changes to a running `filepigeon serve`")
+	root.PersistentFlags().BoolVar(&a.noDaemon, "no-daemon", false, "do not send changes to a running `filepigeon serve` or `watch`")
 	root.PersistentFlags().StringVar(&a.statePath, "state", defaultStatePath(), "state database (journal and LLM cache)")
 	root.AddCommand(
 		newPlanCmd(a),
@@ -64,6 +65,14 @@ func newRootCmd() *cobra.Command {
 		newOpenCmd(a),
 		newServeCmd(a),
 	)
+	completeFlag(root, "config", completeExt("yaml", "yml"))
+	completeFlag(root, "state", completeExt("db"))
+	for _, cmd := range root.Commands() {
+		if cmd.Flags().Lookup("llm-url") != nil {
+			completeFlag(cmd, "llm-url", a.completeLLMURL)
+		}
+	}
+	completeNothing(root)
 	return root
 }
 
@@ -118,6 +127,8 @@ func (ff *folderFlags) register(cmd *cobra.Command) {
 	fs.BoolVar(&ff.metadataOnly, "metadata-only", false, "send only file metadata to the LLM, never content")
 	fs.BoolVar(&ff.copy, "copy", false, "copy files into dest and leave the originals; needs --dest outside the folder")
 	fs.BoolVar(&ff.recursive, "recursive", false, "include files in subfolders; needs --dest outside the folder")
+	completeFlag(cmd, "model", completeModels(ff))
+	completeFlag(cmd, "dest", completeDirs)
 }
 
 func (ff *folderFlags) override(f config.Folder) (config.Folder, error) {
@@ -203,7 +214,7 @@ func (a *app) planner(cfg *config.Config, f config.Folder, ff *folderFlags, stor
 	if err != nil {
 		return core.Planner{}, err
 	}
-	p := core.Planner{Dest: f.Dest, Rules: rules, Rename: rename, AutoRename: f.AutoRename, Copy: f.Copy}
+	p := core.Planner{Dest: f.Dest, Rules: rules, Rename: rename, AutoRename: f.AutoRename, Copy: f.Copy, Taken: photo.Taken}
 	if f.Copy {
 		p.WasCopied = store.WasCopied
 	}

@@ -19,6 +19,10 @@ const (
 	KindMove  Kind = "move"
 	KindCopy  Kind = "copy"
 	KindTrash Kind = "trash"
+	// KindTag adds Finder tags (macOS) or xattr tags (Linux). The file does
+	// not move, so To is the same as From and the action chains with the
+	// actions before and after it.
+	KindTag Kind = "tag"
 )
 
 type Action struct {
@@ -28,6 +32,9 @@ type Action struct {
 	Reason string `json:"reason,omitempty"`
 	Review bool   `json:"review,omitempty"`
 	Hash   string `json:"hash,omitempty"`
+	// Tags are the tags to add. In the journal they are the tags that the
+	// action added, so that undo removes only those.
+	Tags []string `json:"tags,omitempty"`
 }
 
 type Plan struct {
@@ -97,6 +104,7 @@ type Rule struct {
 	Dir             Template
 	Category        string
 	Rename          Template
+	Tags            []string
 	// UseFolderRename is for rules that only choose a location, such as the built-in extension rules.
 	UseFolderRename bool
 }
@@ -120,6 +128,9 @@ type Planner struct {
 	Now        func() time.Time
 	Copy       bool
 	WasCopied  func(hash string) (bool, error)
+	// Taken finds the date a photo or video was taken. Reading it opens the
+	// file, so the planner calls it only for templates that use {taken}.
+	Taken func(path, mime string) (time.Time, bool)
 }
 
 type Decision struct {
@@ -128,6 +139,7 @@ type Decision struct {
 	Trash  bool
 	Dir    string
 	Name   string
+	Tags   []string
 	Reason string
 }
 
@@ -162,6 +174,7 @@ func (p Planner) Decide(ctx context.Context, f File) (Decision, error) {
 	if rule != nil {
 		d.Rule = rule.Name
 		d.Reason = "rule " + rule.Name
+		d.Tags = rule.Tags
 		dirTpl, category = rule.Dir, rule.Category
 		if !rule.UseFolderRename {
 			rename = rule.Rename
@@ -192,6 +205,11 @@ func (p Planner) Decide(ctx context.Context, f File) (Decision, error) {
 		maps.Copy(values, m.answer.Fields)
 	}
 	maps.Copy(values, builtinValues(f, category, p.now()))
+	if p.Taken != nil && (slices.Contains(dirTpl.Fields(), "taken") || slices.Contains(rename.Fields(), "taken")) {
+		if t, ok := p.Taken(f.Path, f.Type); ok {
+			values["taken"] = t.Format(time.DateOnly)
+		}
+	}
 
 	switch {
 	case !dirTpl.IsZero():
@@ -303,7 +321,12 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 			plan.Actions = append(plan.Actions, Action{Kind: KindTrash, From: f.Path, Reason: d.Reason})
 			continue
 		}
-		if d.Trash || (d.Dir == "" && d.Name == "") {
+		tag := func(path string) {
+			if len(d.Tags) > 0 {
+				plan.Actions = append(plan.Actions, Action{Kind: KindTag, From: path, To: path, Tags: d.Tags, Reason: d.Reason})
+			}
+		}
+		if d.Trash || (d.Dir == "" && d.Name == "" && len(d.Tags) == 0) {
 			plan.Skipped = append(plan.Skipped, f.Path)
 			continue
 		}
@@ -319,6 +342,7 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 			name = f.Name()
 		}
 		if dir == srcDir && name == f.Name() {
+			tag(f.Path)
 			continue
 		}
 		first := Action{Kind: KindMove, From: f.Path, Reason: d.Reason}
@@ -333,14 +357,16 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 			taken[first.To] = true
 			final := freePath(filepath.Join(dir, name), taken)
 			taken[final] = true
-			plan.Actions = append(plan.Actions, first,
-				Action{Kind: KindMove, From: first.To, To: final, Reason: d.Reason, Review: true})
+			plan.Actions = append(plan.Actions, first)
+			tag(first.To)
+			plan.Actions = append(plan.Actions, Action{Kind: KindMove, From: first.To, To: final, Reason: d.Reason, Review: true})
 			continue
 		}
 		first.To = freePath(filepath.Join(dir, name), taken)
 		first.Review = holdRename
 		taken[first.To] = true
 		plan.Actions = append(plan.Actions, first)
+		tag(first.To)
 	}
 	return plan, nil
 }

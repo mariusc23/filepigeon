@@ -27,6 +27,9 @@ type Match struct {
 	Size     string     `yaml:"size"`
 	Age      string     `yaml:"age"`
 	Added    string     `yaml:"added"`
+	// Screenshot is a pointer, so that screenshot: false can exclude
+	// screenshots while a missing key matches every file.
+	Screenshot *bool `yaml:"screenshot"`
 }
 
 type RuleAction struct {
@@ -34,25 +37,27 @@ type RuleAction struct {
 	Move     string
 	Rename   string
 	Category string
+	Tag      StringList
 }
 
 func (a *RuleAction) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
 		if node.Value != "trash" {
-			return fmt.Errorf("line %d: action %q: use trash, or a mapping with move, rename or category", node.Line, node.Value)
+			return fmt.Errorf("line %d: action %q: use trash, or a mapping with move, rename, category or tag", node.Line, node.Value)
 		}
 		a.Trash = true
 		return nil
 	}
 	var m struct {
-		Move     string `yaml:"move"`
-		Rename   string `yaml:"rename"`
-		Category string `yaml:"category"`
+		Move     string     `yaml:"move"`
+		Rename   string     `yaml:"rename"`
+		Category string     `yaml:"category"`
+		Tag      StringList `yaml:"tag"`
 	}
 	if err := node.Load(&m, yaml.WithKnownFields()); err != nil {
 		return err
 	}
-	a.Move, a.Rename, a.Category = m.Move, m.Rename, m.Category
+	a.Move, a.Rename, a.Category, a.Tag = m.Move, m.Rename, m.Category, m.Tag
 	return nil
 }
 
@@ -209,6 +214,10 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 		at := c.at
 		preds = append(preds, func(f core.File) bool { return compare(op, int64(time.Since(at(f))), n) })
 	}
+	if m.Screenshot != nil {
+		want := *m.Screenshot
+		preds = append(preds, func(f core.File) bool { return f.Screenshot == want })
+	}
 	if len(preds) == 0 && len(m.Category) == 0 {
 		return fail("match is empty; a rule must match on at least one condition")
 	}
@@ -219,6 +228,7 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 		ModelCategories: m.Category,
 		Trash:           a.Trash,
 		Category:        a.Category,
+		Tags:            a.Tag,
 		Match: func(f core.File) bool {
 			for _, p := range preds {
 				if !p(f) {
@@ -229,14 +239,19 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 		},
 	}
 	switch {
-	case !a.Trash && a.Move == "" && a.Rename == "" && a.Category == "":
+	case !a.Trash && a.Move == "" && a.Rename == "" && a.Category == "" && len(a.Tag) == 0:
 		return fail("action is empty")
-	case a.Trash && (a.Move != "" || a.Rename != "" || a.Category != ""):
-		return fail("trash cannot be combined with move, rename or category")
+	case a.Trash && (a.Move != "" || a.Rename != "" || a.Category != "" || len(a.Tag) > 0):
+		return fail("trash cannot be combined with move, rename, category or tag")
 	case a.Move != "" && a.Category != "":
 		return fail("use move or category, not both")
 	case strings.ContainsAny(a.Category, `/\`):
 		return fail("category %q must not contain a path separator", a.Category)
+	}
+	for _, t := range a.Tag {
+		if strings.TrimSpace(t) == "" || strings.ContainsAny(t, ",\n") {
+			return fail("tag %q must not be empty or contain a comma or a line break", t)
+		}
 	}
 	var err error
 	if out.Dir, err = core.ParseTemplate(a.Move); err != nil {

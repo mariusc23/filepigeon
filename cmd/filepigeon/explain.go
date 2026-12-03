@@ -12,6 +12,7 @@ import (
 
 	"github.com/mariusc23/filepigeon/internal/core"
 	"github.com/mariusc23/filepigeon/internal/extract"
+	"github.com/mariusc23/filepigeon/internal/photo"
 )
 
 func newExplainCmd(a *app) *cobra.Command {
@@ -20,6 +21,12 @@ func newExplainCmd(a *app) *cobra.Command {
 		Use:   "explain <file>",
 		Short: "Show the signals, rules and model answer that decide what happens to a file",
 		Args:  cobra.ExactArgs(1),
+		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if len(args) > 0 {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return nil, cobra.ShellCompDirectiveDefault
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, err := filepath.Abs(args[0])
 			if err != nil {
@@ -62,6 +69,16 @@ func newExplainCmd(a *app) *cobra.Command {
 				row("Added", f.Added.Format(time.DateTime))
 			}
 			row("Source", f.Source)
+			if f.Screenshot {
+				row("Screenshot", "yes")
+			}
+			if strings.HasPrefix(f.Type, "image/") || strings.HasPrefix(f.Type, "video/") {
+				taken := "unknown"
+				if t, ok := photo.Taken(f.Path, f.Type); ok {
+					taken = t.Format(time.DateTime)
+				}
+				row("Taken", taken)
+			}
 			folder := tildePath(t.folder.Path) + " (not in config: default rules, review mode)"
 			if t.configured {
 				folder = fmt.Sprintf("%s (mode %s)", tildePath(t.folder.Path), t.folder.Mode)

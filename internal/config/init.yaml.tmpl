@@ -55,6 +55,12 @@ folders:
   #   recursive: true              # include subfolders such as DCIM/100CANON
   #   schedule: "@every 1h"        # run on a schedule instead of on change; cron syntax works too
   #   rules: [extensions]
+
+  # Archive what has sat on the Desktop for a month. "added" is the date the file came
+  # into the folder (Finder's Date Added on macOS), so an old file you drop there today
+  # stays.
+  # - path: ~/Desktop
+  #   rules: [stale]
 {{- else -}}
 folders: []
   # - path: ~/Downloads
@@ -65,23 +71,33 @@ folders: []
 # A rule matches when all of its conditions match. Within one condition, any value can match.
 #   ext:  [pdf, docx]           type: image | video | audio | text | pdf | archive | installer | image/png | video/*
 #   name: "Screenshot *"        source: chase.com (download site, subdomains included)
-#   size: ">10MB"               age: ">7d" (since modified)    added: ">14d" (since added)
+#   size: ">10MB"               age: ">7d" (since modified)    added: ">14d" (since it came into the folder)
 #   category: Finance           the LLM's category; the folder needs a provider
+#   screenshot: true            made by a screenshot tool (macOS flag, name, or PNG comment)
 # Actions: trash | { move: dir template, rename: name template } | { category: Name, rename: ... }
+#          add tag: [Receipts] to any action, or use it alone: Finder tags on macOS, xattr tags on Linux.
 # Relative move folders are inside the folder's dest.
-# Template fields: name ext category created modified now source, plus any field the LLM fills,
-# such as date vendor doc_type title amount. Dates take a format: {created:yyyy-mm}.
+# Template fields: name ext category created modified now source taken, plus any field the LLM
+# fills, such as date vendor doc_type title amount. Dates take a format: {created:yyyy-mm}.
+# taken is the date a photo or video was taken (XMP sidecar, EXIF, QuickTime, or the file name).
+# A file without one keeps its place, because a wrong date is worse than no date.
 # The built-in rule "extensions" sorts by file extension into the categories above.
 rules:
   installers:
     match: { ext: [dmg, pkg], age: ">30d" }
     action: trash
   screenshots:
-    match: { name: "Screenshot *", type: image }
+    match: { screenshot: true }
     action: { move: "Screenshots/{created:yyyy-mm}" }
+  # photos:
+  #   match: { type: [image, video] }
+  #   action: { move: "~/Pictures/{taken:yyyy}/{taken:yyyy-mm}" }
   # bank:
   #   match: { source: chase.com, type: pdf }
   #   action: { move: "Finance/Bank/{created:yyyy}", rename: "{date} Chase {doc_type}" }
+  # stale:
+  #   match: { added: ">30d" }
+  #   action: { move: "~/Documents/Desktop archive/{created:yyyy-mm}" }
   # finance:
   #   match: { category: Finance, type: pdf }
   #   action: { move: "~/Documents/Finance/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }

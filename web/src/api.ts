@@ -1,0 +1,132 @@
+export type Kind = "move" | "copy" | "trash" | "tag";
+
+export interface Action {
+  kind: Kind;
+  from: string;
+  to?: string;
+  reason?: string;
+  review?: boolean;
+  tags?: string[];
+}
+
+export interface QueueItem {
+  id: number;
+  folder: string;
+  path: string;
+  actions: Action[];
+  status: string;
+  error?: string;
+}
+
+export type Mode = "review" | "auto";
+
+export interface FolderStatus {
+  path: string;
+  dest: string;
+  mode: Mode;
+  schedule?: string;
+  copy?: boolean;
+  provider?: string;
+  paused: boolean;
+  last_run: string;
+  last_error?: string;
+  applied: number;
+  queued: number;
+}
+
+export interface Status {
+  home: string;
+  config: string;
+  paused_all: boolean;
+  folders: FolderStatus[];
+}
+
+export interface PlanSummary {
+  id: string;
+  at: string;
+  actions: number;
+  reverted: number;
+  first: Action;
+}
+
+export interface Entry {
+  id: number;
+  plan_id: string;
+  at: string;
+  action: Action;
+  reverted: boolean;
+}
+
+export interface Provider {
+  name: string;
+  url: string;
+  model: string;
+  status: string;
+}
+
+export interface Detected {
+  Name: string;
+  URL: string;
+  Model: string;
+  Found: boolean;
+}
+
+export interface Providers {
+  configured: Provider[];
+  detected: Detected[];
+}
+
+export interface ConfigFile {
+  path: string;
+  yaml: string;
+  version: string;
+}
+
+export interface EditResult {
+  version: string;
+  reload_error?: string;
+}
+
+export interface PreviewResult {
+  groups: Action[][];
+  skipped: string[];
+}
+
+export interface ApproveResult {
+  plan_id: string;
+  done: number;
+  error?: string;
+}
+
+export interface UndoResult {
+  plan_id: string;
+  reverted: number;
+  error?: string;
+}
+
+export interface ServerEvent {
+  type: "status" | "queue" | "history" | "run" | "config";
+  data?: { error?: string; version?: string };
+}
+
+export class SignedOut extends Error {}
+
+interface Request {
+  method?: "GET" | "POST" | "PUT";
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+export async function api<T>(path: string, { method = "GET", body, headers = {} }: Request = {}): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? headers : { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+  });
+  if (res.status === 401) throw new SignedOut();
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new Error(data?.error || `${res.status} ${res.statusText}`);
+  return data as T;
+}

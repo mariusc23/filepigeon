@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,14 +15,18 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/mariusc23/filepigeon/internal/config"
+	"github.com/mariusc23/filepigeon/internal/core"
 	"github.com/mariusc23/filepigeon/internal/daemon"
 	"github.com/mariusc23/filepigeon/internal/server"
 	"github.com/mariusc23/filepigeon/internal/state"
+	"github.com/mariusc23/filepigeon/web"
 )
 
 type serveRuntime struct {
 	app   *app
 	store *state.Store
+	dirs  []string
+	ff    *folderFlags
 	opts  daemonOptions
 	hub   *server.Hub
 	fatal chan error
@@ -81,8 +87,8 @@ func (r *serveRuntime) load(ctx context.Context) error {
 		return err
 	}
 	var targets []target
-	if len(cfg.Folders) > 0 {
-		if targets, err = r.app.targets(cfg, nil, nil, r.store); err != nil {
+	if len(cfg.Folders) > 0 || len(r.dirs) > 0 {
+		if targets, err = r.app.targets(cfg, r.dirs, r.ff, r.store); err != nil {
 			return err
 		}
 	}
@@ -118,6 +124,34 @@ func (r *serveRuntime) start(ctx context.Context, cfg *config.Config, version st
 		<-done
 	}
 	slog.Info("config loaded", "path", cfg.Path, "folders", len(cfg.Folders))
+}
+
+// Preview plans one folder with a config that is not saved, such as a draft
+// in the editor. Without the model, rules that need a category never match.
+func (r *serveRuntime) Preview(ctx context.Context, data []byte, folder string, useModel bool) (core.Plan, error) {
+	cfg, err := config.Parse(r.app.configFile(), data)
+	if err != nil {
+		return core.Plan{}, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return core.Plan{}, err
+	}
+	f, ok := cfg.Folder(folder)
+	if !ok {
+		return core.Plan{}, fmt.Errorf("%s is not in this config", folder)
+	}
+	if !useModel {
+		f.Provider = ""
+	}
+	p, err := r.app.planner(cfg, f, nil, r.store)
+	if err != nil {
+		return core.Plan{}, err
+	}
+	files, _, err := core.Scan(f.Path, f.ScanOptions(0))
+	if err != nil {
+		return core.Plan{}, err
+	}
+	return p.Build(ctx, files)
 }
 
 func (r *serveRuntime) Stop() {
@@ -163,4 +197,97 @@ func (r *serveRuntime) watchConfig(ctx context.Context) error {
 			r.Reload(ctx)
 		}
 	}
+}
+
+func (a *app) runDaemon(ctx context.Context, addr string, dirs []string, ff *folderFlags, o daemonOptions) error {
+	unlock, err := a.lockDaemon()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	store, err := a.openStore()
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	token, err := server.LoadToken(a.tokenPath())
+	if err != nil {
+		return err
+	}
+	hub := &server.Hub{}
+	o.files = &sync.Mutex{}
+	o.onRun = func(folder string, applied, queued int, err error) {
+		data := map[string]any{"folder": folder, "applied": applied, "queued": queued}
+		if err != nil {
+			data["error"] = err.Error()
+		}
+		hub.Publish(server.Event{Type: "run", Data: data})
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rt := &serveRuntime{app: a, store: store, dirs: dirs, ff: ff, opts: o, hub: hub, fatal: make(chan error, 1)}
+	if err := rt.load(ctx); err != nil {
+		return err
+	}
+	defer rt.Stop()
+
+	ui := web.FS()
+	if o.uiDir != "" {
+		ui = os.DirFS(o.uiDir)
+	}
+	api := &server.Server{
+		Store:   store,
+		Config:  rt.Config,
+		Reload:  rt.Reload,
+		Files:   o.files,
+		Trash:   newTrash(),
+		Token:   token,
+		UI:      ui,
+		Hub:     hub,
+		Trigger: rt.Trigger,
+		Preview: rt.Preview,
+		Detect: func(ctx context.Context) []config.Server {
+			return config.Detect(ctx, config.LocalServers)
+		},
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	api.Addr = ln.Addr().String()
+	srv := &http.Server{
+		Handler:           api.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		// Event streams stay open, so Shutdown can only finish when
+		// their requests end with the daemon.
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+	if err := a.writeDaemonInfo(api.Addr); err != nil {
+		ln.Close()
+		return err
+	}
+	defer a.removeDaemonInfo()
+
+	httpErr := make(chan error, 1)
+	go func() { httpErr <- srv.Serve(ln) }()
+	go func() {
+		if err := rt.watchConfig(ctx); err != nil {
+			slog.Warn("config changes need a restart", "err", err)
+		}
+	}()
+	slog.Info("serving", "addr", "http://"+api.Addr, "open", "filepigeon open")
+
+	var errs []error
+	select {
+	case err := <-httpErr:
+		errs = append(errs, err)
+	case err := <-rt.fatal:
+		errs = append(errs, err)
+	case <-ctx.Done():
+	}
+	cancel()
+	rt.Stop()
+	shutdownCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	return errors.Join(append(errs, srv.Shutdown(shutdownCtx))...)
 }

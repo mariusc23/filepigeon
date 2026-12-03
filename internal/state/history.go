@@ -55,7 +55,7 @@ type Entry struct {
 // every plan.
 func (s *Store) Entries(planID string, limit int) ([]Entry, error) {
 	rows, err := s.db.Query(`
-		SELECT id, plan_id, at, kind, from_path, to_path, reason, reverted FROM journal
+		SELECT id, plan_id, at, kind, from_path, to_path, reason, reverted, tags FROM journal
 		WHERE ? = '' OR plan_id = ? ORDER BY id DESC LIMIT ?`, planID, planID, limit)
 	if err != nil {
 		return nil, err
@@ -64,12 +64,13 @@ func (s *Store) Entries(planID string, limit int) ([]Entry, error) {
 	var out []Entry
 	for rows.Next() {
 		var e Entry
-		var at, kind string
-		if err := rows.Scan(&e.ID, &e.PlanID, &at, &kind, &e.Action.From, &e.Action.To, &e.Action.Reason, &e.Reverted); err != nil {
+		var at, kind, tags string
+		if err := rows.Scan(&e.ID, &e.PlanID, &at, &kind, &e.Action.From, &e.Action.To, &e.Action.Reason, &e.Reverted, &tags); err != nil {
 			return nil, err
 		}
 		e.At, _ = time.Parse(time.RFC3339Nano, at)
 		e.Action.Kind = core.Kind(kind)
+		e.Action.Tags = splitTags(tags)
 		out = append(out, e)
 	}
 	return out, rows.Err()
