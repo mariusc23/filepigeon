@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,8 +82,9 @@ func newPlanCmd(a *app) *cobra.Command {
 			if !applyIt {
 				return nil
 			}
+			c := a.daemon(cmd.Context())
 			for _, plan := range plans {
-				if err := applyPlan(cmd.ErrOrStderr(), store, plan.Auto()); err != nil {
+				if err := applyPlan(cmd.Context(), cmd.ErrOrStderr(), c, store, plan.Auto()); err != nil {
 					return err
 				}
 			}
@@ -95,11 +98,23 @@ func newPlanCmd(a *app) *cobra.Command {
 	return cmd
 }
 
-func applyPlan(w io.Writer, store *state.Store, plan core.Plan) error {
+func applyPlan(ctx context.Context, w io.Writer, c *client, store *state.Store, plan core.Plan) error {
 	if len(plan.Actions) == 0 {
 		return nil
 	}
-	n, err := core.Apply(plan, store, newTrash())
+	var (
+		n   int
+		err error
+	)
+	if c != nil {
+		var res result
+		if err = c.do(ctx, http.MethodPost, "/api/apply", plan, &res); err != nil {
+			return err
+		}
+		n, err = res.Applied, res.err()
+	} else {
+		n, err = core.Apply(plan, store, newTrash())
+	}
 	fmt.Fprintf(w, "Applied %d of %d action(s) from plan %s.\n", n, len(plan.Actions), plan.ID)
 	return err
 }

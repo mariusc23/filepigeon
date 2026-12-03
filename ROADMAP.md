@@ -31,7 +31,7 @@ tool is in daily use.
 ## Config sketch
 
 `filepigeon config init` writes a commented starter config; `config init --print`
-shows it without writing. The `indexes` key arrives in M2.
+shows it without writing. The `indexes` key arrives in M4.
 
 ```yaml
 providers:
@@ -120,7 +120,7 @@ Goal: you run `filepigeon plan ~/Downloads` every day and trust the output.
 Verified on 2026-12-03 against LM Studio (`google/gemma-4-26b-a4b-qat`):
 structured output, category choice and field extraction work.
 
-## M2: daemon, review queue, indexes
+## M2: daemon and review queue
 
 Goal: filepigeon runs all the time and you review its plans in a browser.
 
@@ -133,22 +133,22 @@ Goal: filepigeon runs all the time and you review its plans in a browser.
       `review`, `review approve`, `review reject` in the CLI.
 - [x] HTTP API with a local token. Server-sent events for live updates.
       `filepigeon open` opens the UI signed in.
-- [ ] The CLI uses the daemon when it runs, and works alone when it does not.
+- [x] The CLI uses the daemon when it runs, and works alone when it does not.
+      `run` runs folders once. `--no-daemon` forces local work.
+- [x] serve reloads the config when the file changes. The web UI edits the
+      config: a YAML editor that validates before it saves, the folder mode,
+      and adding a detected model server as a provider.
 - [x] Web UI:
   - review queue: approve, reject, or change the proposed name first;
   - folders: queue size, last run, run now, pause and resume;
   - activity feed;
   - history with undo for each plan;
   - models: provider status, and Ollama on `:11434` and LM Studio on
-    `:1234` when they run. Editing providers comes with the config editor.
-- [ ] **Folder indexes:**
-  - write CSV, TXT or Markdown inside the indexed folder, with configurable
-    columns; with `recursive: true`, write one index per subfolder;
-  - the `summary` column uses the LLM cache, so only changed files cost a call;
-  - rewrite the index when the folder changes or on a schedule;
-  - watchers and scans ignore filepigeon's own index files.
+    `:1234` when they run.
 - [ ] Photos and screenshots: date taken from EXIF; screenshot detection by
-      name and image metadata.
+      name and image metadata. Reuse the date sources of `../pho` (XMP
+      sidecar, EXIF and QuickTime metadata, then the file name) instead of
+      writing new parsers.
 - [ ] Desktop archive: age rules use "date added" (Spotlight
       `kMDItemDateAdded`) or mtime, because atime is not reliable.
 - [ ] Finder tags (macOS) and xattr tags (Linux) as a non-moving action.
@@ -168,6 +168,12 @@ Goal: you do not need a terminal to use filepigeon on the Mac.
 
 ## M4: smarter
 
+- [ ] **Folder indexes:**
+  - write CSV, TXT or Markdown inside the indexed folder, with configurable
+    columns; with `recursive: true`, write one index per subfolder;
+  - the `summary` column uses the LLM cache, so only changed files cost a call;
+  - rewrite the index when the folder changes or on a schedule;
+  - watchers and scans ignore filepigeon's own index files.
 - [ ] Duplicates: group by size, then partial hash, then full hash. Trash or
       hard-link the copies.
 - [ ] Vision model descriptions for photos. OCR for scanned PDFs.

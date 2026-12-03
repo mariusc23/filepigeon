@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -30,7 +31,7 @@ func newApplyCmd(a *app) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			return applyPlan(cmd.OutOrStdout(), store, plan)
+			return applyPlan(cmd.Context(), cmd.OutOrStdout(), a.daemon(cmd.Context()), store, plan)
 		},
 	}
 }
@@ -41,6 +42,19 @@ func newUndoCmd(a *app) *cobra.Command {
 		Short: "Reverse the last applied plan",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if c := a.daemon(cmd.Context()); c != nil {
+				var res result
+				err := c.do(cmd.Context(), http.MethodPost, "/api/undo", nil, &res)
+				if isStatus(err, http.StatusConflict) {
+					fmt.Fprintln(cmd.OutOrStdout(), "Nothing to undo.")
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Reversed %d action(s) from plan %s.\n", res.Reverted, res.PlanID)
+				return res.err()
+			}
 			store, err := a.openStore()
 			if err != nil {
 				return err

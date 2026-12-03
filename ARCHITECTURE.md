@@ -59,10 +59,17 @@ scan ─▶ extract ─▶ classify (rules, then LLM) ─▶ Plan ─▶ review 
 
 ## Processes
 
-Only one process may own the watchers. The CLI talks to a running daemon over
-its local API and falls back to in-process work for one-off commands.
+Only one process may own the watchers. `serve` writes its address and PID
+to `daemon.json` next to the state database and removes the file when it
+stops. CLI commands that change files or state (`review approve` and
+`reject`, `pause`, `resume`, `run`, `undo`, `apply`, `plan --apply`) read
+that file, check `/api/health` with a one-second timeout, and send the change
+to serve with the bearer token. When serve does not answer, or with
+`--no-daemon`, they do the work in their own process. Reads (`review`,
+`status`, `plan`) always use the state database directly. `watch` refuses to
+start while serve runs.
 
-Until the API exists, the CLI and the daemon share the SQLite state:
+The CLI and the daemon share the SQLite state:
 
 - **One run at a time.** Watchers and schedules only add a folder to the run
   queue. One worker runs the folders one by one, so LLM calls and file
@@ -78,6 +85,14 @@ Until the API exists, the CLI and the daemon share the SQLite state:
 - **Pause.** `pause` and `resume` write a flag in the `folders` table. The
   daemon reads it before each run and polls it every 5 seconds to restart
   folders that it skipped.
+- **File lock.** In serve, one mutex covers every change to files: the apply
+  step of a daemon run, and the API's approve, apply and undo. Planning,
+  with its LLM calls, runs outside the lock.
+- **Config reload.** serve watches the config's folder, because editors save
+  by renaming a new file over the old one. When the content hash changes, it
+  parses and validates the file, builds the folders, stops the old daemon and
+  starts a new one. An invalid file leaves the old daemon running and sends a
+  `config` event with the error.
 
 ### API and web UI
 
@@ -100,6 +115,19 @@ Until the API exists, the CLI and the daemon share the SQLite state:
 - **Edit before approve.** The UI can change the file name of an item's last
   action. It cannot change the folder, so a name from the browser cannot
   move a file somewhere else.
+- **Config editing.** `PUT /api/config` saves the text exactly as sent, so
+  comments and layout stay. Every save carries the version (a hash of the
+  file) that the editor read; a different version on disk gives 409. The
+  server validates before it writes, keeps the old file as `config.yaml.bak`,
+  writes through a temporary file and a rename, and reloads. Structured edits
+  (`/api/config/set` for one value, `/api/config/providers` to add a
+  provider) change the bytes at the position that the YAML parser reports. A
+  round trip through `yaml.Node` would remove blank lines and comment
+  alignment. Layouts that such an edit cannot change safely, such as flow
+  mappings, get an error that points to the editor.
+- **Trust.** The token gives full control of the user's files: `/api/apply`
+  runs any plan, and the config chooses which folders run. The token has the
+  same trust as the user's shell.
 
 - **macOS:** the daemon runs inside the signed `.app` bundle as a login item
   (`SMAppService`). macOS privacy consent (TCC) for Documents, Downloads and
@@ -124,15 +152,9 @@ Until the API exists, the CLI and the daemon share the SQLite state:
   and need OCR or a vision model.
 - Copy mode treats two files as the same when size, first MiB and last MiB
   match. Two large files that differ only in the middle count as one.
-- The CLI does not use the API yet. It works on the state database
-  directly, so the UI learns about CLI changes only on its 30-second
-  refresh.
-- The UI cannot edit the config yet. Folders, rules and providers are
-  read-only there.
-- The CLI's `apply`, `undo` and `review approve` do not lock against a
-  running daemon. They can race with a run on the same files.
-- Nothing stops two daemons on the same state. `serve` holds its port, but
-  `watch` holds nothing.
-- The daemon reads the config once. Restart it after a change.
+- `watch` refuses to start while serve runs, but serve does not see a
+  running `watch`, and two `watch` processes do not see each other. Without
+  serve, CLI changes do not lock against a `watch` run.
+- `watch` reads the config once. Restart it after a change.
 - Undo of an approved rename in an `auto` folder does not queue it again,
   because the file is in a subfolder that the scan does not visit.

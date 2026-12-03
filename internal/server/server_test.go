@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -26,9 +27,11 @@ func (t moveTrash) Trash(path string) (string, error) {
 func (t moveTrash) Restore(trashed, original string) error { return core.Move(trashed, original) }
 
 type fixture struct {
-	srv   *httptest.Server
-	store *state.Store
-	dir   string
+	srv     *httptest.Server
+	store   *state.Store
+	dir     string
+	cfgPath string
+	reloads int
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -39,13 +42,30 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { store.Close() })
 	dir := t.TempDir()
+	f := &fixture{store: store, dir: dir, cfgPath: filepath.Join(t.TempDir(), "config.yaml")}
+	body := "# test config\nfolders:\n  - path: " + dir + "\n    rules: [extensions]\n"
+	if err := os.WriteFile(f.cfgPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := &Server{
 		Store:  store,
-		Config: &config.Config{Folders: []config.Folder{{Path: dir, Dest: dir, Mode: config.ModeReview}}},
-		Trash:  moveTrash{t.TempDir()},
-		Token:  "secret",
-		UI:     fstest.MapFS{"index.html": {Data: []byte("<h1>filepigeon</h1>")}},
-		Hub:    &Hub{},
+		Config: func() *config.Config { return cfg },
+		Reload: func(context.Context) error {
+			next, err := config.Load(f.cfgPath)
+			if err == nil {
+				cfg = next
+				f.reloads++
+			}
+			return err
+		},
+		Trash: moveTrash{t.TempDir()},
+		Token: "secret",
+		UI:    fstest.MapFS{"index.html": {Data: []byte("<h1>filepigeon</h1>")}},
+		Hub:   &Hub{},
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -55,7 +75,8 @@ func newFixture(t *testing.T) *fixture {
 	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: s.Handler()}}
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, store: store, dir: dir}
+	f.srv = srv
+	return f
 }
 
 func (f *fixture) do(t *testing.T, method, path, body string, header map[string]string) (int, string) {

@@ -36,6 +36,7 @@ func main() {
 type app struct {
 	configPath string
 	statePath  string
+	noDaemon   bool
 }
 
 func newRootCmd() *cobra.Command {
@@ -46,12 +47,14 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage: true,
 	}
 	root.PersistentFlags().StringVar(&a.configPath, "config", "", "config file (default "+config.DefaultPath()+")")
+	root.PersistentFlags().BoolVar(&a.noDaemon, "no-daemon", false, "do not send changes to a running `filepigeon serve`")
 	root.PersistentFlags().StringVar(&a.statePath, "state", defaultStatePath(), "state database (journal and LLM cache)")
 	root.AddCommand(
 		newPlanCmd(a),
 		newApplyCmd(a),
 		newUndoCmd(a),
 		newWatchCmd(a),
+		newRunCmd(a),
 		newExplainCmd(a),
 		newConfigCmd(a),
 		newReviewCmd(a),

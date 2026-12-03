@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mariusc23/filepigeon/internal/config"
@@ -25,19 +26,28 @@ const cookieName = "filepigeon_session"
 
 type Server struct {
 	Store  *state.Store
-	Config *config.Config
-	Trash  core.Trash
-	Token  string
-	UI     fs.FS
-	Hub    *Hub
+	Config func() *config.Config
+	Reload func(ctx context.Context) error
+	// Files is held during every change to files, so that the daemon and
+	// the API never move files at the same time.
+	Files *sync.Mutex
+	Trash core.Trash
+	Token string
+	UI    fs.FS
+	Hub   *Hub
 	// Addr is the listen address. On a loopback address, requests must name
 	// a loopback host, which blocks DNS rebinding from web pages.
 	Addr    string
 	Trigger func(folder string) bool
 	Detect  func(ctx context.Context) []config.Server
+
+	configMu sync.Mutex
 }
 
 func (s *Server) Handler() http.Handler {
+	if s.Files == nil {
+		s.Files = &sync.Mutex{}
+	}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/session", s.session)
 	api.HandleFunc("GET /api/status", s.status)
@@ -53,6 +63,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/activity", s.activity)
 	api.HandleFunc("GET /api/providers", s.providers)
 	api.HandleFunc("GET /api/events", s.events)
+	api.HandleFunc("POST /api/apply", s.apply)
+	api.HandleFunc("POST /api/undo", s.undo)
+	api.HandleFunc("GET /api/config", s.getConfig)
+	api.HandleFunc("PUT /api/config", s.putConfig)
+	api.HandleFunc("POST /api/config/set", s.setConfig)
+	api.HandleFunc("POST /api/config/providers", s.addProvider)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -149,8 +165,9 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	cfg := s.Config()
 	folders := []folderStatus{}
-	for _, f := range s.Config.Folders {
+	for _, f := range cfg.Folders {
 		st, err := s.Store.Folder(f.Path)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
@@ -167,7 +184,7 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		})
 	}
 	home, _ := os.UserHomeDir()
-	writeJSON(w, map[string]any{"paused_all": all.Paused, "config": s.Config.Path, "home": home, "folders": folders})
+	writeJSON(w, map[string]any{"paused_all": all.Paused, "config": cfg.Path, "home": home, "folders": folders})
 }
 
 type folderRequest struct {
@@ -179,11 +196,25 @@ func (s *Server) runFolder(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if s.Trigger == nil || !s.Trigger(req.Path) {
+	paths := []string{req.Path}
+	if req.Path == "" {
+		paths = nil
+		for _, f := range s.Config().Folders {
+			paths = append(paths, f.Path)
+		}
+	}
+	var queued []string
+	for _, p := range paths {
+		if s.Trigger != nil && s.Trigger(p) {
+			queued = append(queued, p)
+		}
+	}
+	if req.Path != "" && len(queued) == 0 {
 		writeError(w, http.StatusNotFound, fmt.Errorf("%s is not a running folder", req.Path))
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, map[string]any{"queued": nonNil(queued)})
 }
 
 func (s *Server) pause(paused bool) http.HandlerFunc {
@@ -263,7 +294,9 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.Files.Lock()
 	planID, done, err := s.Store.Approve(items, s.Trash)
+	s.Files.Unlock()
 	s.Hub.Publish(Event{Type: "queue"})
 	resp := map[string]any{"plan_id": planID, "done": done}
 	if err != nil {
@@ -342,9 +375,11 @@ func (s *Server) entries(w http.ResponseWriter, planID string, n int) {
 }
 
 func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
-	_, n, err := core.UndoPlan(s.Store, s.Trash, r.PathValue("id"))
+	s.Files.Lock()
+	id, n, err := core.UndoPlan(s.Store, s.Trash, r.PathValue("id"))
+	s.Files.Unlock()
 	s.Hub.Publish(Event{Type: "history"})
-	resp := map[string]any{"reverted": n}
+	resp := map[string]any{"plan_id": id, "reverted": n}
 	switch {
 	case errors.Is(err, core.ErrNothingToUndo):
 		writeError(w, http.StatusConflict, err)
@@ -362,14 +397,15 @@ func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
 		Model  string `json:"model"`
 		Status string `json:"status"`
 	}
-	names := make([]string, 0, len(s.Config.Providers))
-	for name := range s.Config.Providers {
+	cfg := s.Config()
+	names := make([]string, 0, len(cfg.Providers))
+	for name := range cfg.Providers {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	configured := []provider{}
 	for _, name := range names {
-		p := s.Config.Providers[name]
+		p := cfg.Providers[name]
 		configured = append(configured, provider{name, p.URL, p.Model, config.Probe(r.Context(), p)})
 	}
 	detected := []config.Server{}
@@ -405,6 +441,33 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		flusher.Flush()
 	}
+}
+
+func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
+	var plan core.Plan
+	if !readJSON(w, r, &plan) {
+		return
+	}
+	if plan.ID == "" || len(plan.Actions) == 0 {
+		writeError(w, http.StatusBadRequest, errors.New("the plan has no id or no actions"))
+		return
+	}
+	s.Files.Lock()
+	n, err := core.Apply(plan, s.Store, s.Trash)
+	s.Files.Unlock()
+	s.Hub.Publish(Event{Type: "history"})
+	resp := map[string]any{"plan_id": plan.ID, "applied": n}
+	if err != nil {
+		resp["error"] = err.Error()
+	}
+	writeJSON(w, resp)
+}
+
+func nonNil[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
 }
 
 func statusFor(err error) int {

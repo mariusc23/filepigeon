@@ -187,6 +187,11 @@ view.addEventListener("click", (e) => {
   else if (t.dataset.pause) folderAction("pause", t.dataset.pause);
   else if (t.dataset.resume) folderAction("resume", t.dataset.resume);
   else if (t.dataset.undo) undo(t.dataset.undo);
+  else if (t.dataset.mode && t.getAttribute("aria-pressed") !== "true") setMode(t.dataset.folder, t.dataset.mode);
+  else if (t.dataset.addProvider) addProvider(t.dataset);
+  else if (t.id === "cfg-save") saveConfig();
+  else if (t.id === "cfg-revert") revertConfig();
+  else if (t.id === "cfg-reload") loadConfig(true);
 });
 
 view.addEventListener("change", (e) => {
@@ -217,7 +222,7 @@ async function renderFolders() {
   syncPauseAll();
   if (status.folders.length === 0) {
     view.innerHTML = `<h1>Folders</h1>
-      <div class="empty"><p>No folders yet. Add one under <code>folders:</code> in <code>${esc(tilde(status.config))}</code>, then restart <code>filepigeon serve</code>.</p></div>`;
+      <div class="empty"><p>No folders yet. Add one under <code>folders:</code> in the <a href="#config">config</a>. filepigeon starts on it when you save.</p></div>`;
     return;
   }
   view.innerHTML = `<h1>Folders</h1>
@@ -227,7 +232,8 @@ async function renderFolders() {
 
 function hole(f) {
   const runs = f.schedule ? `On schedule <code>${esc(f.schedule)}</code>` : "When it changes";
-  const mode = f.mode === "auto" ? "Applies changes" : "Asks first";
+  const modeButton = (value, label) =>
+    `<button type="button" aria-pressed="${f.mode === value}" data-mode="${value}" data-folder="${esc(f.path)}">${label}</button>`;
   return `<section class="hole ${f.paused ? "paused" : ""}" aria-label="${esc(tilde(f.path))}">
       <div class="plate">${esc(tilde(f.path))}</div>
       <div class="tally">
@@ -235,7 +241,8 @@ function hole(f) {
         ${f.queued ? `<a href="#review">waiting for review</a>` : `<span>waiting</span>`}
       </div>
       <dl class="facts">
-        <dt>Mode</dt><dd>${f.copy ? "Copies, " + mode.toLowerCase() : mode}</dd>
+        <dt>Mode</dt><dd><span class="mode" role="group" aria-label="Mode of ${esc(tilde(f.path))}">${modeButton("review", "Asks first")}${modeButton("auto", "Applies changes")}</span></dd>
+        ${f.copy ? `<dt>Copies</dt><dd>Originals stay where they are</dd>` : ""}
         <dt>Runs</dt><dd>${f.paused ? "Paused" : runs}</dd>
         <dt>Last run</dt><dd>${esc(ago(f.last_run))}</dd>
         <dt>Applied</dt><dd>${f.applied} without review</dd>
@@ -250,6 +257,18 @@ function hole(f) {
           : `<button type="button" class="quiet" data-pause="${esc(f.path)}">Pause</button>`}
       </div>
     </section>`;
+}
+
+async function setMode(path, mode) {
+  try {
+    const { version } = await api("/api/config");
+    const res = await api("/api/config/set", { method: "POST", body: { version, folder: path, path: ["mode"], value: mode } });
+    if (res.reload_error) toast(res.reload_error, true);
+    else toast(`${tilde(path)} ${mode === "auto" ? "now applies changes that need no review" : "now asks before every change"}.`);
+  } catch (err) {
+    handle(err);
+  }
+  show();
 }
 
 async function folderAction(verb, path) {
@@ -373,16 +392,179 @@ async function renderModels() {
           <span class="${ok(p.status) ? "ok" : "bad"}">${esc(p.status)}</span></span></li>`).join("")}</ul>`
       : `<div class="empty"><p>No providers. Folders use rules only.</p></div>`}
     <h2>On this computer</h2>
-    <ul class="models">${detected.map((s) => `<li>
+    <ul class="models">${detected.map((s) => {
+      const inConfig = configured.some((p) => p.url === s.URL);
+      const add = s.Found && !inConfig
+        ? `<button type="button" class="quiet" data-add-provider="${esc(s.Name)}" data-url="${esc(s.URL)}" data-model="${esc(s.Model)}">Add to config</button>`
+        : "";
+      return `<li>
         <strong>${esc(s.Name === "lmstudio" ? "LM Studio" : s.Name === "ollama" ? "Ollama" : s.Name)}</strong>
-        <span>${s.Found
-          ? `<span class="ok">Running</span> at <code>${esc(s.URL)}</code>, first chat model <code>${esc(s.Model)}</code>`
-          : `<span class="bad">Not running</span> at <code>${esc(s.URL)}</code>`}</span></li>`).join("")}</ul>`;
+        <span class="detected">${s.Found
+          ? `<span><span class="ok">Running</span> at <code>${esc(s.URL)}</code>, first chat model <code>${esc(s.Model)}</code>${inConfig ? ". In your config." : ""}</span>`
+          : `<span><span class="bad">Not running</span> at <code>${esc(s.URL)}</code></span>`}${add}</span></li>`;
+    }).join("")}</ul>`;
+}
+
+async function addProvider({ addProvider: name, url, model }) {
+  try {
+    const { version } = await api("/api/config");
+    const res = await api("/api/config/providers", { method: "POST", body: { version, name, url, model } });
+    if (res.reload_error) toast(res.reload_error, true);
+    else toast(`Added ${name} to the config. Set provider: ${name} on a folder to use it.`);
+  } catch (err) {
+    handle(err);
+  }
+  show();
+}
+
+/* Config */
+
+const cfg = { path: "", version: "", saved: "", draft: null, saving: false, stale: false };
+
+async function renderConfig() {
+  if (cfg.draft === null) await loadConfig(false);
+  view.innerHTML = `<h1>Config</h1>
+    <p class="lede">filepigeon checks the config before it saves it, keeps the previous file as <code>${esc(base(cfg.path))}.bak</code>, and uses the new config at once. Your comments and layout stay as you wrote them.</p>
+    <div class="editor">
+      <div class="editor-head">
+        <span class="plate">${esc(tilde(cfg.path))}</span>
+        <span class="stamp" id="cfg-state"></span>
+      </div>
+      <div class="cfg-error" id="cfg-error" role="alert" hidden></div>
+      <div class="editor-body">
+        <pre class="gutter" id="cfg-gutter" aria-hidden="true"></pre>
+        <textarea id="cfg" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"
+          aria-label="Config file" aria-describedby="cfg-hint"></textarea>
+      </div>
+      <div class="editor-foot">
+        <span class="stamp" id="cfg-hint">Tab indents. Press Esc, then Tab, to leave the editor. ${navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+"}S saves.</span>
+        <button type="button" class="quiet" id="cfg-revert">Discard changes</button>
+        <button type="button" class="approve" id="cfg-save">Save config</button>
+      </div>
+    </div>`;
+  const ta = document.getElementById("cfg");
+  ta.value = cfg.draft;
+  syncConfig();
+  if (cfg.stale) configError("The file changed on disk after you opened it.", true);
+}
+
+async function loadConfig(rerender) {
+  const c = await api("/api/config");
+  Object.assign(cfg, { path: c.path, version: c.version, saved: c.yaml, draft: c.yaml, stale: false });
+  if (rerender) renderConfig();
+}
+
+function syncConfig() {
+  const ta = document.getElementById("cfg");
+  if (!ta) return;
+  const dirty = ta.value !== cfg.saved;
+  ta.classList.toggle("dirty", dirty);
+  document.getElementById("cfg-state").textContent = dirty ? "Not saved" : "Saved";
+  document.getElementById("cfg-save").disabled = !dirty;
+  document.getElementById("cfg-revert").disabled = !dirty;
+  const lines = ta.value.split("\n").length;
+  const gutter = document.getElementById("cfg-gutter");
+  if (gutter.dataset.lines !== String(lines)) {
+    gutter.dataset.lines = lines;
+    gutter.textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
+  }
+}
+
+function configError(message, reload = false) {
+  const box = document.getElementById("cfg-error");
+  if (!box) return toast(message, true);
+  box.hidden = !message;
+  box.innerHTML = message
+    ? `<pre>${esc(message)}</pre>${reload ? `<button type="button" class="quiet" id="cfg-reload">Load the file from disk</button> Your changes are lost when you load it, so copy them first.` : ""}`
+    : "";
+}
+
+async function saveConfig() {
+  const ta = document.getElementById("cfg");
+  const save = document.getElementById("cfg-save");
+  save.disabled = true;
+  cfg.saving = true;
+  try {
+    const res = await api("/api/config", { method: "PUT", body: { yaml: ta.value, version: cfg.version } });
+    Object.assign(cfg, { version: res.version, saved: ta.value, draft: ta.value });
+    configError(res.reload_error || "");
+    if (!res.reload_error) toast("Saved the config. filepigeon uses it now.");
+  } catch (err) {
+    if (err instanceof SignedOut) return handle(err);
+    const stale = err.message.startsWith("the config file changed");
+    cfg.stale ||= stale;
+    configError(stale ? "The file changed on disk after you opened it." : err.message, stale);
+  } finally {
+    cfg.saving = false;
+  }
+  syncConfig();
+}
+
+function revertConfig() {
+  cfg.draft = cfg.saved;
+  document.getElementById("cfg").value = cfg.saved;
+  configError("");
+  syncConfig();
+}
+
+let leaveEditor = false;
+view.addEventListener("keydown", (e) => {
+  if (e.target.id !== "cfg") return;
+  if (e.key === "Escape") {
+    leaveEditor = true;
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+    e.preventDefault();
+    if (!document.getElementById("cfg-save").disabled) saveConfig();
+    return;
+  }
+  if (e.key === "Tab" && !leaveEditor && !e.shiftKey) {
+    e.preventDefault();
+    document.execCommand("insertText", false, "  ");
+  }
+  leaveEditor = false;
+});
+
+view.addEventListener("input", (e) => {
+  if (e.target.id !== "cfg") return;
+  cfg.draft = e.target.value;
+  syncConfig();
+});
+
+view.addEventListener(
+  "scroll",
+  (e) => {
+    if (e.target.id === "cfg") document.getElementById("cfg-gutter").scrollTop = e.target.scrollTop;
+  },
+  true,
+);
+
+function onConfigEvent(data) {
+  if (data.error) {
+    if (current === "config") configError(data.error);
+    else toast(data.error, true);
+    return;
+  }
+  if (cfg.saving || data.version === cfg.version) return;
+  if (cfg.draft === null || cfg.draft === cfg.saved) {
+    cfg.draft = null;
+  } else {
+    cfg.stale = true;
+    if (current === "config") configError("The file changed on disk after you opened it.", true);
+  }
 }
 
 /* Shell */
 
-const views = { review: renderReview, folders: renderFolders, history: renderHistory, activity: renderActivity, models: renderModels };
+const views = {
+  review: renderReview,
+  folders: renderFolders,
+  history: renderHistory,
+  activity: renderActivity,
+  models: renderModels,
+  config: renderConfig,
+};
 
 async function show() {
   const name = location.hash.slice(1) in views ? location.hash.slice(1) : "review";
@@ -420,7 +602,7 @@ let refreshTimer;
 function refresh() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    if (view.querySelector(".name.edited, [data-check]:checked, details[open], :focus.name")) {
+    if (view.querySelector(".name.edited, [data-check]:checked, details[open], :focus.name, #cfg.dirty, #cfg:focus")) {
       api("/api/queue").then((q) => updateCount(q.length), () => {});
       return;
     }
@@ -435,7 +617,11 @@ function connect() {
     live.textContent = "Live";
     live.title = "Changes show up as they happen";
   };
-  events.onmessage = refresh;
+  events.onmessage = (e) => {
+    const event = JSON.parse(e.data);
+    if (event.type === "config") onConfigEvent(event.data || {});
+    refresh();
+  };
   events.onerror = () => {
     live.classList.remove("on");
     live.textContent = "Offline";

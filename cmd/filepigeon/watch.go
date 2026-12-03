@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -30,6 +32,7 @@ type daemonOptions struct {
 	setSettle bool
 	forceAuto bool
 	out       io.Writer
+	files     *sync.Mutex
 	onRun     func(folder string, applied, queued int, err error)
 }
 
@@ -109,6 +112,10 @@ func runFolder(ctx context.Context, t target, opts core.ScanOptions, auto bool, 
 		}
 	}
 
+	if o.files != nil {
+		o.files.Lock()
+		defer o.files.Unlock()
+	}
 	applied := 0
 	var applyErr error
 	if len(now.Actions) > 0 {
@@ -149,6 +156,9 @@ func newWatchCmd(a *app) *cobra.Command {
 that do not need review. Everything else goes to the review queue (` + "`filepigeon review`" + `).
 Without arguments, run every folder in the config. Use serve to also run the web UI.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if c := a.daemon(cmd.Context()); c != nil {
+				return fmt.Errorf("filepigeon serve runs at %s and already runs the folders in the config; stop it first", c.base)
+			}
 			cfg, err := a.loadConfig()
 			if err != nil {
 				return err
@@ -177,6 +187,75 @@ Without arguments, run every folder in the config. Use serve to also run the web
 	return cmd
 }
 
+func newRunCmd(a *app) *cobra.Command {
+	var o daemonOptions
+	cmd := &cobra.Command{
+		Use:   "run [folder...]",
+		Short: "Run folders once, as serve does: apply in auto mode, queue the rest for review",
+		Long: `Run folders once, as serve does. Without arguments, run every folder in the config.
+When serve runs, it runs the folders and this command returns at once.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if c := a.daemon(cmd.Context()); c != nil {
+				return runRemote(cmd, c, args)
+			}
+			cfg, err := a.loadConfig()
+			if err != nil {
+				return err
+			}
+			store, err := a.openStore()
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+			targets, err := a.targets(cfg, args, nil, store)
+			if err != nil {
+				return err
+			}
+			o.out = cmd.OutOrStdout()
+			var errs []error
+			for _, t := range targets {
+				opts := t.folder.ScanOptions(o.settle)
+				if cmd.Flags().Changed("settle") {
+					opts.Settle = o.settle
+				}
+				if _, err := runFolder(cmd.Context(), t, opts, t.folder.Mode == config.ModeAuto, store, o); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", tildePath(t.folder.Path), err))
+				}
+			}
+			return errors.Join(errs...)
+		},
+	}
+	cmd.Flags().DurationVar(&o.settle, "settle", 3*time.Second, "skip files modified more recently than this, unless the folder sets settle")
+	return cmd
+}
+
+func runRemote(cmd *cobra.Command, c *client, args []string) error {
+	paths := []string{""}
+	if len(args) > 0 {
+		paths = nil
+		for _, dir := range args {
+			abs, err := filepath.Abs(config.ExpandHome(dir))
+			if err != nil {
+				return err
+			}
+			paths = append(paths, abs)
+		}
+	}
+	for _, p := range paths {
+		var res struct {
+			Queued []string `json:"queued"`
+		}
+		if err := c.do(cmd.Context(), http.MethodPost, "/api/folders/run", map[string]string{"path": p}, &res); err != nil {
+			return err
+		}
+		for _, q := range res.Queued {
+			fmt.Fprintf(cmd.OutOrStdout(), "Queued %s in filepigeon serve.\n", tildePath(q))
+		}
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "Follow the results with `filepigeon status` or `filepigeon open`.")
+	return nil
+}
+
 func newServeCmd(a *app) *cobra.Command {
 	var (
 		addr string
@@ -185,16 +264,11 @@ func newServeCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run every folder in the config, the API and the web UI",
-		Long:  "Run every folder in the config, the API and the web UI. Open the UI with `filepigeon open`.",
-		Args:  cobra.NoArgs,
+		Long: `Run every folder in the config, the API and the web UI. Open the UI with ` + "`filepigeon open`" + `.
+The config reloads when its file changes. CLI commands that change files or the queue
+go through serve while it runs.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := a.loadConfig()
-			if err != nil {
-				return err
-			}
-			if err := cfg.Validate(); err != nil {
-				return err
-			}
 			store, err := a.openStore()
 			if err != nil {
 				return err
@@ -204,14 +278,9 @@ func newServeCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var targets []target
-			if len(cfg.Folders) > 0 {
-				if targets, err = a.targets(cfg, nil, nil, store); err != nil {
-					return err
-				}
-			}
 			hub := &server.Hub{}
 			o.setSettle = cmd.Flags().Changed("settle")
+			o.files = &sync.Mutex{}
 			o.onRun = func(folder string, applied, queued int, err error) {
 				data := map[string]any{"folder": folder, "applied": applied, "queued": queued}
 				if err != nil {
@@ -219,25 +288,29 @@ func newServeCmd(a *app) *cobra.Command {
 				}
 				hub.Publish(server.Event{Type: "run", Data: data})
 			}
-			d, err := a.newDaemon(targets, store, o)
-			if err != nil {
+			ctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
+			rt := &serveRuntime{app: a, store: store, opts: o, hub: hub, fatal: make(chan error, 1)}
+			if err := rt.load(ctx); err != nil {
 				return err
 			}
+			defer rt.Stop()
+
 			api := &server.Server{
 				Store:   store,
-				Config:  cfg,
+				Config:  rt.Config,
+				Reload:  rt.Reload,
+				Files:   o.files,
 				Trash:   newTrash(),
 				Token:   token,
 				UI:      web.FS(),
 				Hub:     hub,
 				Addr:    addr,
-				Trigger: d.Trigger,
+				Trigger: rt.Trigger,
 				Detect: func(ctx context.Context) []config.Server {
 					return config.Detect(ctx, config.LocalServers)
 				},
 			}
-			ctx, cancel := context.WithCancel(cmd.Context())
-			defer cancel()
 			srv := &http.Server{
 				Addr:              addr,
 				Handler:           api.Handler(),
@@ -250,25 +323,31 @@ func newServeCmd(a *app) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("listen on %s: %w; is another filepigeon serve running?", addr, err)
 			}
+			if err := a.writeDaemonInfo(ln.Addr().String()); err != nil {
+				ln.Close()
+				return err
+			}
+			defer a.removeDaemonInfo()
 
 			httpErr := make(chan error, 1)
-			daemonErr := make(chan error, 1)
 			go func() { httpErr <- srv.Serve(ln) }()
-			go func() { daemonErr <- d.Run(ctx) }()
-			slog.Info("serving", "addr", "http://"+addr, "folders", len(targets), "open", "filepigeon open")
+			go func() {
+				if err := rt.watchConfig(ctx); err != nil {
+					slog.Warn("config changes need a restart", "err", err)
+				}
+			}()
+			slog.Info("serving", "addr", "http://"+ln.Addr().String(), "open", "filepigeon open")
 
 			var errs []error
 			select {
 			case err := <-httpErr:
 				errs = append(errs, err)
-				cancel()
-				errs = append(errs, <-daemonErr)
-			case err := <-daemonErr:
+			case err := <-rt.fatal:
 				errs = append(errs, err)
 			case <-ctx.Done():
-				errs = append(errs, <-daemonErr)
 			}
 			cancel()
+			rt.Stop()
 			shutdownCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()
 			return errors.Join(append(errs, srv.Shutdown(shutdownCtx))...)
@@ -292,6 +371,9 @@ func newOpenCmd(a *app) *cobra.Command {
 			token, err := server.LoadToken(a.tokenPath())
 			if err != nil {
 				return err
+			}
+			if info, err := a.readDaemonInfo(); err == nil && !cmd.Flags().Changed("addr") {
+				addr = info.Addr
 			}
 			resp, err := http.Get("http://" + addr + "/api/health")
 			if err != nil {

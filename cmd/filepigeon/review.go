@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -65,16 +67,15 @@ func newDecideCmd(a *app, verb, short string) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "Nothing to "+verb+".")
 				return nil
 			}
+			c := a.daemon(cmd.Context())
 			if verb == "reject" {
-				for _, it := range items {
-					if err := store.Reject(it.ID); err != nil {
-						return err
-					}
+				if err := reject(cmd.Context(), c, store, items); err != nil {
+					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Rejected %d item(s).\n", len(items))
 				return nil
 			}
-			return approve(cmd.OutOrStdout(), store, items)
+			return approve(cmd.Context(), cmd.OutOrStdout(), c, store, items)
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "every queued item")
@@ -108,9 +109,43 @@ func selectItems(store *state.Store, ids []string, all bool, folder string) ([]s
 	return items, nil
 }
 
-func approve(w io.Writer, store *state.Store, items []state.QueueItem) error {
-	planID, done, err := store.Approve(items, newTrash())
-	fmt.Fprintf(w, "Applied %d of %d item(s) as plan %s.\n", done, len(items), planID)
+func itemIDs(items []state.QueueItem) map[string]any {
+	ids := make([]int64, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	return map[string]any{"ids": ids}
+}
+
+func reject(ctx context.Context, c *client, store *state.Store, items []state.QueueItem) error {
+	if c != nil {
+		return c.do(ctx, http.MethodPost, "/api/queue/reject", itemIDs(items), nil)
+	}
+	for _, it := range items {
+		if err := store.Reject(it.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func approve(ctx context.Context, w io.Writer, c *client, store *state.Store, items []state.QueueItem) error {
+	var (
+		planID string
+		done   int
+		err    error
+	)
+	if c != nil {
+		var res result
+		if err = c.do(ctx, http.MethodPost, "/api/queue/approve", itemIDs(items), &res); err == nil {
+			planID, done, err = res.PlanID, res.Done, res.err()
+		}
+	} else {
+		planID, done, err = store.Approve(items, newTrash())
+	}
+	if planID != "" {
+		fmt.Fprintf(w, "Applied %d of %d item(s) as plan %s.\n", done, len(items), planID)
+	}
 	return err
 }
 
@@ -165,6 +200,31 @@ func newPauseCmd(a *app, pause bool) *cobra.Command {
 		Use:   verb + " [folder...]",
 		Short: short,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			title := strings.ToUpper(verb[:1]) + verb[1:]
+			if c := a.daemon(cmd.Context()); c != nil {
+				paths := []string{""}
+				if len(args) > 0 {
+					paths = nil
+					for _, dir := range args {
+						abs, err := filepath.Abs(config.ExpandHome(dir))
+						if err != nil {
+							return err
+						}
+						paths = append(paths, abs)
+					}
+				}
+				for _, p := range paths {
+					if err := c.do(cmd.Context(), http.MethodPost, "/api/"+verb, map[string]string{"path": p}, nil); err != nil {
+						return err
+					}
+					if p == "" {
+						fmt.Fprintf(cmd.OutOrStdout(), "%sd every folder.\n", title)
+					} else {
+						fmt.Fprintf(cmd.OutOrStdout(), "%sd %s.\n", title, tildePath(p))
+					}
+				}
+				return nil
+			}
 			store, err := a.openStore()
 			if err != nil {
 				return err
@@ -177,7 +237,7 @@ func newPauseCmd(a *app, pause bool) *cobra.Command {
 					err = store.ResumeAll()
 				}
 				if err == nil {
-					fmt.Fprintf(cmd.OutOrStdout(), "%sd every folder.\n", strings.ToUpper(verb[:1])+verb[1:])
+					fmt.Fprintf(cmd.OutOrStdout(), "%sd every folder.\n", title)
 				}
 				return err
 			}
@@ -189,7 +249,7 @@ func newPauseCmd(a *app, pause bool) *cobra.Command {
 				if err := store.SetPaused(abs, pause); err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%sd %s.\n", strings.ToUpper(verb[:1])+verb[1:], tildePath(abs))
+				fmt.Fprintf(cmd.OutOrStdout(), "%sd %s.\n", title, tildePath(abs))
 			}
 			return nil
 		},
@@ -212,6 +272,11 @@ func newStatusCmd(a *app) *cobra.Command {
 			}
 			defer store.Close()
 			out := cmd.OutOrStdout()
+			if c := a.daemon(cmd.Context()); c != nil {
+				fmt.Fprintf(out, "filepigeon serve runs at %s.\n", c.base)
+			} else {
+				fmt.Fprintln(out, "filepigeon serve does not run. Folders run only with `serve`, `watch` or `run`.")
+			}
 			if all, err := store.Folder(state.AllFolders); err != nil {
 				return err
 			} else if all.Paused {
