@@ -1,0 +1,78 @@
+package llm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+type Client struct {
+	BaseURL string
+	APIKey  string
+	Model   string
+	HTTP    *http.Client
+}
+
+type message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, schema, out any) error {
+	body, err := json.Marshal(map[string]any{
+		"model":       c.Model,
+		"temperature": 0,
+		"messages":    []message{{"system", system}, {"user", user}},
+		"response_format": map[string]any{
+			"type": "json_schema",
+			"json_schema": map[string]any{
+				"name":   schemaName,
+				"strict": true,
+				"schema": schema,
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	httpClient := c.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return fmt.Errorf("llm: %s: %s", resp.Status, bytes.TrimSpace(msg))
+	}
+	var parsed struct {
+		Choices []struct {
+			Message message `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return fmt.Errorf("llm: decode response: %w", err)
+	}
+	if len(parsed.Choices) == 0 {
+		return fmt.Errorf("llm: response has no choices")
+	}
+	if err := json.Unmarshal([]byte(parsed.Choices[0].Message.Content), out); err != nil {
+		return fmt.Errorf("llm: decode structured output: %w", err)
+	}
+	return nil
+}
