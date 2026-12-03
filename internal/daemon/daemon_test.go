@@ -38,7 +38,7 @@ func TestWatcherRunsOnStartAndAfterChangesSettle(t *testing.T) {
 		Dir:      dir,
 		Debounce: 50 * time.Millisecond,
 		Rescan:   time.Hour,
-		OnChange: func(context.Context) { calls <- struct{}{} },
+		OnChange: func(context.Context) time.Duration { calls <- struct{}{}; return 0 },
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -63,5 +63,33 @@ func TestWatcherRunsOnStartAndAfterChangesSettle(t *testing.T) {
 	case <-calls:
 		t.Fatal("debounce did not merge the writes into one call")
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestWatcherRunsAgainWhenAskedToRetry(t *testing.T) {
+	calls := make(chan struct{}, 10)
+	n := 0
+	w := &Watcher{
+		Dir:      t.TempDir(),
+		Debounce: 10 * time.Millisecond,
+		Rescan:   time.Hour,
+		OnChange: func(context.Context) time.Duration {
+			calls <- struct{}{}
+			if n++; n == 1 {
+				return 50 * time.Millisecond
+			}
+			return 0
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go w.Run(ctx)
+
+	for i := range 2 {
+		select {
+		case <-calls:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("call %d did not happen", i+1)
+		}
 	}
 }

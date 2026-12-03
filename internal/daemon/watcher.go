@@ -13,8 +13,9 @@ type Watcher struct {
 	// Downloads write in many chunks and then rename. Debounce waits for the folder to settle.
 	Debounce time.Duration
 	// fsnotify can drop events. The periodic rescan reconciles what it missed.
-	Rescan   time.Duration
-	OnChange func(ctx context.Context)
+	Rescan time.Duration
+	// OnChange returns how long to wait before it must run again, or 0.
+	OnChange func(ctx context.Context) time.Duration
 }
 
 func (w *Watcher) Run(ctx context.Context) error {
@@ -50,9 +51,13 @@ func (w *Watcher) Run(ctx context.Context) error {
 			}
 			settle.Reset(w.Debounce)
 		case <-settle.C:
-			w.OnChange(ctx)
+			if retry := w.OnChange(ctx); retry > 0 {
+				settle.Reset(retry)
+			}
 		case <-rescan.C:
-			w.OnChange(ctx)
+			if retry := w.OnChange(ctx); retry > 0 {
+				settle.Reset(retry)
+			}
 		}
 	}
 }

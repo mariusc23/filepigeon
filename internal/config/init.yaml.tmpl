@@ -1,0 +1,80 @@
+# filepigeon config, written by `filepigeon config init` on {{.Date}}.
+# Check it:   filepigeon config check
+# Preview:    filepigeon plan
+# Explain:    filepigeon explain <file>
+
+providers:
+{{- range .Providers}}{{if .Found}}
+  {{.Name}}:
+    url: {{.URL}}
+    model: {{printf "%q" .Model}}
+{{- end}}{{end}}
+{{- range .Providers}}{{if not .Found}}
+  # {{.Name}}:                  # was not running when this file was written
+  #   url: {{.URL}}
+  #   model: <an id from {{.URL}}/models>
+{{- end}}{{end}}
+  # cloud:
+  #   url: https://openrouter.ai/api/v1
+  #   model: <an id from the provider's model list>
+  #   api_key_env: OPENROUTER_API_KEY   # run with: fnox exec -P <profile> -- filepigeon ...
+
+# The LLM may only answer with one of these names. The descriptions go into the prompt.
+# The built-in "extensions" rule uses the same names, except Finance.
+categories:
+  Archives: zip and other compressed files
+  Audio: music, podcasts and recordings
+  Code: source code and scripts
+  Documents: letters, notes, manuals and other text documents
+  Finance: receipts, invoices, bank and card statements, tax forms
+  Images: photos, screenshots and graphics
+  Installers: apps and installer packages
+  Spreadsheets: tables and spreadsheets
+  Video: movies and screen recordings
+
+{{if .Downloads -}}
+folders:
+  - path: ~/Downloads
+    dest: ~/Downloads              # category folders go inside Downloads
+    mode: review                   # review: only plan. auto: `watch` applies plans.
+{{- if .Default}}
+    provider: {{.Default}}
+    rename: "{date} {vendor} {doc_type}"   # for files that no rule or only "extensions" matched
+    auto_rename: false             # false: renames wait for review; moves still apply
+    metadata_only: false           # true: the LLM sees names and metadata, never content
+{{- end}}
+    rules: [installers, screenshots, extensions]
+    settle: 5s                     # skip files changed more recently than this
+
+  # Copy mode leaves the originals and skips content it copied before:
+  # - path: /Volumes/CARD
+  #   dest: ~/Pictures/Library
+  #   copy: true
+  #   recursive: true              # include subfolders such as DCIM/100CANON
+  #   rules: [extensions]
+{{- else -}}
+folders: []
+  # - path: ~/Downloads
+  #   mode: review
+  #   rules: [installers, screenshots, extensions]
+{{- end}}
+
+# A rule matches when all of its conditions match. Within one condition, any value can match.
+#   ext:  [pdf, docx]           type: image | video | audio | text | pdf | archive | installer | image/png | video/*
+#   name: "Screenshot *"        source: chase.com (download site, subdomains included)
+#   size: ">10MB"               age: ">7d" (since modified)    added: ">14d" (since added)
+# Actions: trash | { move: dir template, rename: name template } | { category: Name, rename: ... }
+# Relative move folders are inside the folder's dest.
+# Template fields: name ext category created modified now source, plus any field the LLM fills,
+# such as date vendor doc_type title amount. Dates take a format: {created:yyyy-mm}.
+# The built-in rule "extensions" sorts by file extension into default categories.
+rules:
+  installers:
+    match: { ext: [dmg, pkg], age: ">30d" }
+    action: trash
+  screenshots:
+    match: { name: "Screenshot *", type: image }
+    action: { move: "Screenshots/{created:yyyy-mm}" }
+  # bank:
+  #   match: { source: chase.com, type: pdf }
+  #   action: { move: "Finance/Bank/{created:yyyy}", rename: "{date} Chase {doc_type}" }

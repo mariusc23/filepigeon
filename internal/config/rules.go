@@ -1,0 +1,352 @@
+package config
+
+import (
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v4"
+
+	"github.com/mariusc23/filepigeon/internal/core"
+)
+
+type Rule struct {
+	Match  Match      `yaml:"match"`
+	Action RuleAction `yaml:"action"`
+}
+
+type Match struct {
+	Ext    StringList `yaml:"ext"`
+	Type   StringList `yaml:"type"`
+	Name   StringList `yaml:"name"`
+	Source StringList `yaml:"source"`
+	Size   string     `yaml:"size"`
+	Age    string     `yaml:"age"`
+	Added  string     `yaml:"added"`
+}
+
+type RuleAction struct {
+	Trash    bool
+	Move     string
+	Rename   string
+	Category string
+}
+
+func (a *RuleAction) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		if node.Value != "trash" {
+			return fmt.Errorf("line %d: action %q: use trash, or a mapping with move, rename or category", node.Line, node.Value)
+		}
+		a.Trash = true
+		return nil
+	}
+	var m struct {
+		Move     string `yaml:"move"`
+		Rename   string `yaml:"rename"`
+		Category string `yaml:"category"`
+	}
+	if err := node.Load(&m, yaml.WithKnownFields()); err != nil {
+		return err
+	}
+	a.Move, a.Rename, a.Category = m.Move, m.Rename, m.Category
+	return nil
+}
+
+type StringList []string
+
+func (s *StringList) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*s = StringList{node.Value}
+		return nil
+	}
+	var list []string
+	if err := node.Load(&list); err != nil {
+		return err
+	}
+	*s = list
+	return nil
+}
+
+type Duration time.Duration
+
+func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
+	v, err := parseDuration(node.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", node.Line, err)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+var typeAliases = map[string][]string{
+	"archive":   {"application/zip", "application/x-7z-compressed", "application/gzip", "application/x-tar", "application/x-rar-compressed", "application/x-bzip2", "application/x-xz", "application/zstd"},
+	"audio":     {"audio/"},
+	"image":     {"image/"},
+	"installer": {"application/vnd.debian.binary-package", "application/x-rpm", "application/x-xar"},
+	"pdf":       {"application/pdf"},
+	"text":      {"text/"},
+	"video":     {"video/"},
+}
+
+func (r Rule) Compile(name string) (core.Rule, error) {
+	fail := func(format string, args ...any) (core.Rule, error) {
+		return core.Rule{}, fmt.Errorf("rule %s: "+format, append([]any{name}, args...)...)
+	}
+	var preds []func(core.File) bool
+	m := r.Match
+
+	if len(m.Ext) > 0 {
+		exts := map[string]bool{}
+		for _, e := range m.Ext {
+			exts["."+strings.ToLower(strings.TrimPrefix(e, "."))] = true
+		}
+		preds = append(preds, func(f core.File) bool { return exts[f.Ext()] })
+	}
+	if len(m.Type) > 0 {
+		var prefixes, exact []string
+		for _, t := range m.Type {
+			t = strings.ToLower(t)
+			switch {
+			case strings.HasSuffix(t, "/*"):
+				prefixes = append(prefixes, strings.TrimSuffix(t, "*"))
+			case strings.Contains(t, "/"):
+				exact = append(exact, t)
+			default:
+				alias, ok := typeAliases[t]
+				if !ok {
+					return fail("unknown type %q", t)
+				}
+				for _, a := range alias {
+					if strings.HasSuffix(a, "/") {
+						prefixes = append(prefixes, a)
+					} else {
+						exact = append(exact, a)
+					}
+				}
+			}
+		}
+		preds = append(preds, func(f core.File) bool {
+			mime, _, _ := strings.Cut(f.Type, ";")
+			for _, p := range prefixes {
+				if strings.HasPrefix(mime, p) {
+					return true
+				}
+			}
+			for _, e := range exact {
+				if mime == e {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	if len(m.Name) > 0 {
+		var globs []string
+		for _, g := range m.Name {
+			g = strings.ToLower(g)
+			if _, err := path.Match(g, ""); err != nil {
+				return fail("name %q: %v", g, err)
+			}
+			globs = append(globs, g)
+		}
+		preds = append(preds, func(f core.File) bool {
+			n := strings.ToLower(f.Name())
+			for _, g := range globs {
+				if ok, _ := path.Match(g, n); ok {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	if len(m.Source) > 0 {
+		var hosts []string
+		for _, h := range m.Source {
+			hosts = append(hosts, strings.ToLower(h))
+		}
+		preds = append(preds, func(f core.File) bool {
+			host := f.SourceHost()
+			if host == "" {
+				return false
+			}
+			for _, h := range hosts {
+				if ok, _ := path.Match(h, host); ok || host == h || strings.HasSuffix(host, "."+h) {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	if m.Size != "" {
+		op, n, err := parseCompare(m.Size, parseSize)
+		if err != nil {
+			return fail("size: %v", err)
+		}
+		preds = append(preds, func(f core.File) bool { return !f.Bundle && compare(op, f.Size, n) })
+	}
+	for _, c := range []struct {
+		field string
+		value string
+		at    func(core.File) time.Time
+	}{
+		{"age", m.Age, func(f core.File) time.Time { return f.ModTime }},
+		{"added", m.Added, core.File.AddedOrModified},
+	} {
+		if c.value == "" {
+			continue
+		}
+		op, n, err := parseCompare(c.value, func(s string) (int64, error) {
+			d, err := parseDuration(s)
+			return int64(d), err
+		})
+		if err != nil {
+			return fail("%s: %v", c.field, err)
+		}
+		at := c.at
+		preds = append(preds, func(f core.File) bool { return compare(op, int64(time.Since(at(f))), n) })
+	}
+	if len(preds) == 0 {
+		return fail("match is empty; a rule must match on at least one condition")
+	}
+
+	a := r.Action
+	out := core.Rule{
+		Name:     name,
+		Trash:    a.Trash,
+		Category: a.Category,
+		Match: func(f core.File) bool {
+			for _, p := range preds {
+				if !p(f) {
+					return false
+				}
+			}
+			return true
+		},
+	}
+	switch {
+	case !a.Trash && a.Move == "" && a.Rename == "" && a.Category == "":
+		return fail("action is empty")
+	case a.Trash && (a.Move != "" || a.Rename != "" || a.Category != ""):
+		return fail("trash cannot be combined with move, rename or category")
+	case a.Move != "" && a.Category != "":
+		return fail("use move or category, not both")
+	case strings.ContainsAny(a.Category, `/\`):
+		return fail("category %q must not contain a path separator", a.Category)
+	}
+	var err error
+	if out.Dir, err = core.ParseTemplate(a.Move); err != nil {
+		return fail("move: %v", err)
+	}
+	if out.Rename, err = core.ParseTemplate(a.Rename); err != nil {
+		return fail("rename: %v", err)
+	}
+	return out, nil
+}
+
+func parseCompare(s string, parse func(string) (int64, error)) (string, int64, error) {
+	s = strings.TrimSpace(s)
+	op := ">="
+	for _, candidate := range []string{">=", "<=", ">", "<", "="} {
+		if strings.HasPrefix(s, candidate) {
+			op, s = candidate, strings.TrimSpace(s[len(candidate):])
+			break
+		}
+	}
+	n, err := parse(s)
+	return op, n, err
+}
+
+func compare(op string, a, b int64) bool {
+	switch op {
+	case ">":
+		return a > b
+	case "<":
+		return a < b
+	case "<=":
+		return a <= b
+	case "=":
+		return a == b
+	}
+	return a >= b
+}
+
+func splitNumber(s string) (float64, string, error) {
+	s = strings.TrimSpace(s)
+	i := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+	if i < 0 {
+		i = len(s)
+	}
+	n, err := strconv.ParseFloat(s[:i], 64)
+	if err != nil || n < 0 {
+		return 0, "", fmt.Errorf("bad number in %q", s)
+	}
+	return n, strings.ToLower(strings.TrimSpace(s[i:])), nil
+}
+
+func parseDuration(s string) (time.Duration, error) {
+	n, unit, err := splitNumber(s)
+	if err != nil {
+		return 0, err
+	}
+	units := map[string]time.Duration{
+		"s": time.Second, "m": time.Minute, "h": time.Hour,
+		"d": 24 * time.Hour, "w": 7 * 24 * time.Hour,
+	}
+	u, ok := units[unit]
+	if !ok {
+		return 0, fmt.Errorf("duration %q: use s, m, h, d or w", s)
+	}
+	return time.Duration(n * float64(u)), nil
+}
+
+func parseSize(s string) (int64, error) {
+	n, unit, err := splitNumber(s)
+	if err != nil {
+		return 0, err
+	}
+	units := map[string]float64{
+		"": 1, "b": 1,
+		"kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12,
+		"kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40,
+	}
+	u, ok := units[unit]
+	if !ok {
+		return 0, fmt.Errorf("size %q: use B, KB, MB, GB, TB or KiB, MiB, GiB, TiB", s)
+	}
+	return int64(n * u), nil
+}
+
+var BuiltinRuleNames = []string{"extensions"}
+
+var extensionCategories = map[string][]string{
+	"Archives":     {".7z", ".gz", ".rar", ".tar", ".tgz", ".zip"},
+	"Audio":        {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".wav"},
+	"Code":         {".go", ".js", ".py", ".rs", ".sh", ".ts"},
+	"Documents":    {".doc", ".docx", ".epub", ".md", ".pages", ".pdf", ".rtf", ".txt"},
+	"Images":       {".gif", ".heic", ".jpeg", ".jpg", ".png", ".svg", ".webp"},
+	"Installers":   {".appimage", ".deb", ".dmg", ".pkg", ".rpm"},
+	"Spreadsheets": {".csv", ".numbers", ".xls", ".xlsx"},
+	"Video":        {".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm"},
+}
+
+func builtinRules(name string) ([]core.Rule, bool) {
+	if name != "extensions" {
+		return nil, false
+	}
+	var rules []core.Rule
+	for _, c := range core.DefaultCategories {
+		exts := map[string]bool{}
+		for _, e := range extensionCategories[c.Name] {
+			exts[e] = true
+		}
+		rules = append(rules, core.Rule{
+			Name:            "extensions",
+			Category:        c.Name,
+			Match:           func(f core.File) bool { return exts[f.Ext()] },
+			UseFolderRename: true,
+		})
+	}
+	return rules, true
+}

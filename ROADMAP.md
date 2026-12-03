@@ -1,0 +1,177 @@
+# filepigeon roadmap
+
+filepigeon is a personal tool for now. Build for one user and one config. Skip
+onboarding, notarization, presets for other people, and packaging until the
+tool is in daily use.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Audience | Personal. AGPL and cgo dependencies are acceptable when they save time. |
+| Autonomy | Each folder has a mode: `review` or `auto`. New folders start in `review`. Every apply goes to the journal and can be undone. |
+| Config | One YAML file at `~/.config/filepigeon/config.yaml`. The CLI, daemon and web UI read it. The web UI writes it without removing comments. |
+| LLM | Local by default (LM Studio or Ollama). Cloud is opt-in per folder. A folder can send only metadata to the model, never the content. |
+| Delete | filepigeon never deletes. The strongest action is "move to trash". |
+| Trash | Keep Finder's "Put Back" on macOS: run `/usr/bin/trash` (macOS 15+), which needs no cgo. Use the freedesktop trash spec on Linux. |
+| Rename | Renames follow the folder mode only when `auto_rename: true` (CLI: `--auto-rename`). If it is off in an `auto` folder, the file moves with its current name and the rename goes to review. |
+| Rules | The first matching rule decides. A rule owns its files: the folder `rename` applies only to files that no rule matched, or that the built-in `extensions` rule matched. Bundles are never renamed. A rule must have at least one condition. |
+| Copy mode | A folder with `copy: true` (CLI: `--copy`) copies files into `dest` and leaves the originals. Content that was copied before is skipped, by a hash of size plus the first and last MiB. Trash rules do nothing in copy mode. Undo moves the copies to the trash. `copy` and `recursive` need a `dest` outside the folder. |
+| Indexes | The index file lives inside the folder it describes. With `recursive: true`, each subfolder gets its own index. |
+
+## Priority jobs
+
+1. **Downloads cleanup**: sort new downloads by rules, then by LLM.
+2. **Rename documents**: `scan0042.pdf` becomes `2026-11-14 Comcast Invoice.pdf`.
+3. **Folder indexes**: write a CSV, TXT or Markdown index of a folder, with an
+   optional one-line LLM summary per file.
+4. **Photos and screenshots**: sort by date taken or by month.
+5. **Desktop archive and dedupe**: archive stale Desktop files; find duplicates.
+
+## Config sketch
+
+`filepigeon config init` writes a commented starter config; `config init --print`
+shows it without writing. The `indexes` key arrives in M2.
+
+```yaml
+providers:
+  local:
+    url: http://localhost:1234/v1        # LM Studio
+    model: qwen3-8b
+  cloud:
+    url: https://openrouter.ai/api/v1
+    model: anthropic/claude-sonnet
+    api_key_env: OPENROUTER_API_KEY
+
+categories:
+  Finance: receipts, invoices, bank and card statements, tax forms
+  Work: contracts, specs, slide decks
+  Manuals: product manuals and warranty documents
+
+folders:
+  - path: ~/Downloads
+    mode: review
+    dest: ~/Documents/Sorted
+    provider: local
+    rules: [installers, screenshots]
+    rename: "{date} {vendor} {doc_type}"
+    auto_rename: false
+  - path: ~/Desktop
+    mode: auto
+    schedule: "0 3 * * *"
+    rules: [stale-desktop]
+
+rules:
+  installers:
+    match: { ext: [dmg, pkg], age: ">7d" }
+    action: trash
+  screenshots:
+    match: { name: "Screenshot *", type: image }
+    action: { move: "~/Pictures/Screenshots/{created:yyyy-mm}" }
+  stale-desktop:
+    match: { added: ">14d" }
+    action: { move: "~/Desktop Archive/{now:yyyy-mm}" }
+
+indexes:
+  - path: ~/Documents/Sorted/Finance
+    file: _index.csv
+    columns: [name, size, modified, category, summary]
+    recursive: true
+```
+
+## M1: CLI for daily use (Downloads and documents)
+
+Goal: you run `filepigeon plan ~/Downloads` every day and trust the output.
+
+- [x] Config loader, `config check`, and `--config` flag. Flags override config.
+- [x] `config init`: starter config that uses a running LM Studio or Ollama.
+- [x] Copy mode (`copy`, `--copy`) and recursive scans (`recursive`, `--recursive`),
+      for example from a camera card into a photo library.
+- [x] Rules engine. Match on extension, content type, name glob, size, age,
+      date added, and download source. Actions: move, rename, trash.
+- [x] Categories with descriptions from config, sent to the LLM.
+- [x] Rename templates. The LLM extracts the fields (`date`, `vendor`,
+      `doc_type`, `title`) as structured output. Rules fill fixed fields.
+      `auto_rename` / `--auto-rename` lets renames apply without review.
+- [x] Plan actions carry a review flag, so one plan can apply its moves and
+      hold its renames for review.
+- [x] File signals: detect the content type from bytes; read the download
+      source (`kMDItemWhereFroms` on macOS, `user.xdg.origin.url` on Linux).
+- [x] PDF text with `pdftotext` (install with `brew install poppler`; without
+      it, PDFs are classified from metadata only, and `config check` and
+      `explain` say so). DOCX, XLSX and PPTX text in pure Go.
+- [x] SQLite state (`modernc.org/sqlite`): LLM answer cache keyed by content
+      hash, model and prompt version. Move the journal into it.
+- [x] Safety:
+  - treat bundles (`.app`, `.photoslibrary`, `.pages`) as single files;
+  - skip files changed within `settle`; the watcher checks again when they settle;
+  - move files across volumes with copy, verify, remove (folders and bundles
+    across volumes are refused);
+  - never overwrite: `renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)` on Linux;
+  - trash with Put Back: `/usr/bin/trash` on macOS (verified: Finder offers
+    Put Back; requires macOS 15+). Linux: the freedesktop trash spec
+    (`.trashinfo` keeps the original path).
+    Undo of a trash action restores the file from the trash.
+- [x] `filepigeon explain <file>`: show the rule or model that decided, and why.
+- [x] `--json` output on `plan`.
+- [x] Providers from config. Each folder picks a provider.
+
+Verified on 2026-12-03 against LM Studio (`google/gemma-4-26b-a4b-qat`):
+structured output, category choice and field extraction work.
+
+## M2: daemon, review queue, indexes
+
+Goal: filepigeon runs all the time and you review its plans in a browser.
+
+- [ ] `serve` runs every folder in the config: watchers, cron schedules, a job
+      queue, and pause/resume.
+- [ ] Plans are stored. `review` folders queue plans; `auto` folders apply them.
+      Until then, a rename held for review in an `auto` folder is only printed,
+      and the next `plan -o` + `apply` picks it up.
+- [ ] HTTP API with a local token. Server-sent events for live updates.
+- [ ] The CLI uses the daemon when it runs, and works alone when it does not.
+- [ ] Web UI:
+  - review queue: approve, reject, or edit a target;
+  - activity feed;
+  - history with undo for each plan;
+  - provider and model settings: detect Ollama on `:11434` and LM Studio on
+    `:1234`.
+- [ ] **Folder indexes:**
+  - write CSV, TXT or Markdown inside the indexed folder, with configurable
+    columns; with `recursive: true`, write one index per subfolder;
+  - the `summary` column uses the LLM cache, so only changed files cost a call;
+  - rewrite the index when the folder changes or on a schedule;
+  - watchers and scans ignore filepigeon's own index files.
+- [ ] Photos and screenshots: date taken from EXIF; screenshot detection by
+      name and image metadata.
+- [ ] Desktop archive: age rules use "date added" (Spotlight
+      `kMDItemDateAdded`) or mtime, because atime is not reliable.
+- [ ] Finder tags (macOS) and xattr tags (Linux) as a non-moving action.
+- [ ] Web rules editor with a live preview against a real folder.
+
+## M3: desktop app (personal build)
+
+Goal: you do not need a terminal to use filepigeon on the Mac.
+
+- [ ] Wails v3 menubar app: count of pending reviews, pause, open the web UI.
+- [ ] Notifications ("Organized 12 files") with an Undo button.
+- [ ] The daemon runs inside the `.app` as a login item, so macOS asks for
+      folder access once, for one identity.
+- [ ] Drag files onto the menubar icon to organize them. Finder Quick Action.
+- [ ] Ad-hoc signing is enough. No notarization or auto-update.
+- [ ] Linux: tray icon and a systemd user unit.
+
+## M4: smarter
+
+- [ ] Duplicates: group by size, then partial hash, then full hash. Trash or
+      hard-link the copies.
+- [ ] Vision model descriptions for photos. OCR for scanned PDFs.
+- [ ] Learn from corrections: after three similar manual fixes, suggest a rule.
+- [ ] Learn the existing layout: show the model sample names from each
+      destination folder.
+- [ ] Search across index summaries ("find the lease PDF"), with embeddings.
+
+## Not planned while the tool is personal
+
+Onboarding flows, presets for other users, notarization, auto-update,
+Homebrew tap, telemetry, multi-user auth.

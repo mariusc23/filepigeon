@@ -14,15 +14,20 @@ three share one Go core and one binary.
 | Desktop | Wails v3 (tray + window) | Uses the system webview and renders the same SPA. |
 | File watching | `fsnotify` + periodic reconcile scan | Watchers drop events. The scan is the source of truth. |
 | LLM | One OpenAI-compatible client with JSON-schema output | Ollama, LM Studio, llama.cpp, vLLM and OpenRouter all accept it. Native SDKs come later if a provider needs them. |
+| Config | One YAML file, `~/.config/filepigeon/config.yaml` | Readable by hand and in git. A YAML node API lets the web UI edit it and keep comments. |
+| State | SQLite (`modernc.org/sqlite`) from M1 | LLM cache, stored plans, journal. Pure Go, so no cgo. |
 | cgo | Not in the CLI or server | Keeps `CGO_ENABLED=0` cross-builds. Only the desktop build needs cgo. |
 
 ## Layout
 
 ```
 cmd/filepigeon/     the binary: plan, apply, undo, watch, serve
-internal/core/      scan, classify, plan, apply, undo journal
-internal/extract/   text extraction per file type (pluggable)
-internal/llm/       LLM classifier over an OpenAI-compatible API
+internal/core/      file signals, rules, templates, planner, apply/undo, safe moves
+internal/config/    YAML config, rule compiler, built-in rules
+internal/extract/   text extraction per file type (plain text, PDF, OOXML)
+internal/llm/       model over an OpenAI-compatible API, answer cache
+internal/state/     SQLite: journal and LLM cache
+internal/trash/     macOS /usr/bin/trash (keeps Put Back), freedesktop trash
 internal/daemon/    HTTP server, folder watcher
 web/                SPA source and embedded build output (web/dist)
 desktop/            Wails v3 shell (not created yet)
@@ -41,9 +46,9 @@ scan ─▶ extract ─▶ classify (rules, then LLM) ─▶ Plan ─▶ review 
    review queue, and auto mode applies it.
 2. **Apply never overwrites.** If a target exists, the action fails. The
    planner picks a free name (`name (2).ext`) before that.
-3. **Every apply is journaled.** `undo` reverses the last plan that is not
-   undone yet. The journal is append-only JSONL. Move it to SQLite
-   (`modernc.org/sqlite`, pure Go) when the server needs queries over history.
+3. **Every apply is journaled.** Each action is recorded in SQLite right after
+   it succeeds. `undo` reverses the last plan that is not undone yet, one
+   action at a time, so an interrupted undo can run again.
 4. **Rules come first.** Small local models are inconsistent. Extension and
    metadata rules decide what they can. The LLM only gets the rest, and it
    must answer from a fixed category list.
@@ -65,12 +70,16 @@ its local API and falls back to in-process work for one-off commands.
 - `fsnotify` uses kqueue on macOS: one file descriptor per watched file.
   Watches stay shallow (the configured folder only) and the reconcile scan
   covers the rest.
-- PDF, Office and HEIC extraction need a backend. Options: shell out to
-  `pdftotext`, MuPDF through `go-fitz` (cgo, AGPL), or send rendered pages to
-  a vision model.
-- Moves across volumes fail (`EXDEV`). A copy-then-remove fallback is needed.
-- Apply checks the target and then renames. A file that appears between the
-  two steps gets overwritten. Use `renameat2(RENAME_NOREPLACE)` on Linux and
-  `renamex_np(RENAME_EXCL)` on macOS to close that gap.
+- A copy across volumes does not keep extended attributes, so the download
+  source and Finder tags are lost. Folders and bundles across volumes are
+  refused.
+- Office formats other than DOCX, XLSX and PPTX, and HEIC images, have no
+  extractor. Such files are classified from metadata only.
+- PDF text needs `pdftotext` from poppler on the PATH when the process
+  starts. Without it, PDFs are classified from metadata only;
+  `config check` and `explain` say so. Scanned PDFs have no text layer
+  and need OCR or a vision model.
+- Copy mode treats two files as the same when size, first MiB and last MiB
+  match. Two large files that differ only in the middle count as one.
 - The HTTP API has no authentication. `serve` listens on loopback by default.
-- No config file yet. Watched folders, rules and schedules come from flags.
+- Schedules in the config are parsed but not run until the M2 daemon.
