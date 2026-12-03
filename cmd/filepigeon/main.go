@@ -54,7 +54,12 @@ func newRootCmd() *cobra.Command {
 		newWatchCmd(a),
 		newExplainCmd(a),
 		newConfigCmd(a),
-		newServeCmd(),
+		newReviewCmd(a),
+		newPauseCmd(a, true),
+		newPauseCmd(a, false),
+		newStatusCmd(a),
+		newOpenCmd(a),
+		newServeCmd(a),
 	)
 	return root
 }
@@ -77,6 +82,10 @@ func (a *app) loadConfig() (*config.Config, error) {
 		return &config.Config{Path: config.DefaultPath()}, nil
 	}
 	return cfg, err
+}
+
+func (a *app) tokenPath() string {
+	return filepath.Join(filepath.Dir(a.statePath), "token")
 }
 
 func (a *app) openStore() (*state.Store, error) {
@@ -166,11 +175,15 @@ func (a *app) targets(cfg *config.Config, dirs []string, ff *folderFlags, store 
 	}
 	for i := range targets {
 		t := &targets[i]
-		f, err := ff.override(t.folder)
-		if err != nil {
-			return nil, err
+		f := t.folder
+		if ff != nil {
+			var err error
+			if f, err = ff.override(t.folder); err != nil {
+				return nil, err
+			}
 		}
 		t.folder = f
+		var err error
 		if t.planner, err = a.planner(cfg, f, ff, store); err != nil {
 			return nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
@@ -194,7 +207,7 @@ func (a *app) planner(cfg *config.Config, f config.Folder, ff *folderFlags, stor
 
 	var provider config.Provider
 	switch {
-	case ff.model != "":
+	case ff != nil && ff.model != "":
 		provider = config.Provider{URL: ff.llmURL, Model: ff.model, APIKeyEnv: apiKeyEnv}
 	case f.Provider != "":
 		var ok bool

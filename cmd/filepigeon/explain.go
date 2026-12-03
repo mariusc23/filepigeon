@@ -69,6 +69,10 @@ func newExplainCmd(a *app) *cobra.Command {
 			row("Folder", folder)
 			w.Flush()
 
+			d, err := t.planner.Decide(cmd.Context(), f)
+			if err != nil {
+				return err
+			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintln(out, "\nRules (first match wins):")
 			if len(t.planner.Rules) == 0 {
@@ -77,20 +81,17 @@ func newExplainCmd(a *app) *cobra.Command {
 			first := true
 			for _, r := range t.planner.Rules {
 				mark := "·"
-				if r.Match(f) {
+				switch {
+				case !r.Match(f):
+				case len(r.ModelCategories) > 0 && (d.Answer == nil || !slices.Contains(r.ModelCategories, d.Answer.Category)):
+				case first:
+					mark, first = "✓ used", false
+				default:
 					mark = "✓"
-					if first {
-						mark = "✓ used"
-						first = false
-					}
 				}
 				fmt.Fprintf(out, "  %-7s %s%s\n", mark, r.Name, ruleTarget(r))
 			}
 
-			d, err := t.planner.Decide(cmd.Context(), f)
-			if err != nil {
-				return err
-			}
 			fmt.Fprintln(out, "\nModel:")
 			if f.Ext() == ".pdf" && t.planner.Model != nil && !t.folder.MetadataOnly {
 				if err := extract.CheckPDF(); err != nil {
@@ -132,6 +133,9 @@ func newExplainCmd(a *app) *cobra.Command {
 
 func ruleTarget(r core.Rule) string {
 	var parts []string
+	if len(r.ModelCategories) > 0 {
+		parts = append(parts, "if category is "+strings.Join(r.ModelCategories, " or "))
+	}
 	switch {
 	case r.Trash:
 		parts = append(parts, "trash")

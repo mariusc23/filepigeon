@@ -1,0 +1,180 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/mariusc23/filepigeon/internal/config"
+	"github.com/mariusc23/filepigeon/internal/core"
+	"github.com/mariusc23/filepigeon/internal/state"
+)
+
+type moveTrash struct{ dir string }
+
+func (t moveTrash) Trash(path string) (string, error) {
+	to := filepath.Join(t.dir, filepath.Base(path))
+	return to, core.Move(path, to)
+}
+func (t moveTrash) Restore(trashed, original string) error { return core.Move(trashed, original) }
+
+type fixture struct {
+	srv   *httptest.Server
+	store *state.Store
+	dir   string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	store, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	dir := t.TempDir()
+	s := &Server{
+		Store:  store,
+		Config: &config.Config{Folders: []config.Folder{{Path: dir, Dest: dir, Mode: config.ModeReview}}},
+		Trash:  moveTrash{t.TempDir()},
+		Token:  "secret",
+		UI:     fstest.MapFS{"index.html": {Data: []byte("<h1>filepigeon</h1>")}},
+		Hub:    &Hub{},
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Addr = ln.Addr().String()
+	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: s.Handler()}}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return &fixture{srv: srv, store: store, dir: dir}
+}
+
+func (f *fixture) do(t *testing.T, method, path, body string, header map[string]string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(method, f.srv.URL+path, strings.NewReader(body))
+	for k, v := range header {
+		if k == "Host" {
+			req.Host = v
+			continue
+		}
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(data)
+}
+
+var bearer = map[string]string{"Authorization": "Bearer secret"}
+
+func TestAuthAndHostChecks(t *testing.T) {
+	f := newFixture(t)
+	host := strings.TrimPrefix(f.srv.URL, "http://")
+	cases := []struct {
+		name, method, path string
+		header             map[string]string
+		want               int
+	}{
+		{"health is open", "GET", "/api/health", nil, 200},
+		{"ui is open", "GET", "/", nil, 200},
+		{"api needs a token", "GET", "/api/queue", nil, 401},
+		{"wrong token", "GET", "/api/queue", map[string]string{"Authorization": "Bearer nope"}, 401},
+		{"bearer token", "GET", "/api/queue", bearer, 200},
+		{"rebinding host", "GET", "/", map[string]string{"Host": "evil.example:" + strings.Split(host, ":")[1]}, 421},
+		{"cookie GET", "GET", "/api/queue", map[string]string{"Cookie": cookieName + "=secret"}, 200},
+		{"cookie POST without origin", "POST", "/api/pause", map[string]string{"Cookie": cookieName + "=secret"}, 403},
+		{"cookie POST from another port", "POST", "/api/pause", map[string]string{"Cookie": cookieName + "=secret", "Origin": "http://127.0.0.1:1"}, 403},
+		{"cookie POST same origin", "POST", "/api/pause", map[string]string{"Cookie": cookieName + "=secret", "Origin": "http://" + host}, 204},
+	}
+	for _, c := range cases {
+		if code, body := f.do(t, c.method, c.path, "", c.header); code != c.want {
+			t.Errorf("%s: %d %s", c.name, code, body)
+		}
+	}
+}
+
+func TestSessionSetsAStrictHttpOnlyCookie(t *testing.T) {
+	f := newFixture(t)
+	req, _ := http.NewRequest("POST", f.srv.URL+"/api/session", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	c := resp.Cookies()
+	if resp.StatusCode != 204 || len(c) != 1 || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
+		t.Fatalf("%d %+v", resp.StatusCode, c)
+	}
+}
+
+func TestApproveWithANewNameThenUndo(t *testing.T) {
+	f := newFixture(t)
+	a := filepath.Join(f.dir, "scan.pdf")
+	os.WriteFile(a, []byte("x"), 0o644)
+	f.store.SyncQueue(f.dir, []string{a}, [][]core.Action{{{Kind: core.KindMove, From: a, To: filepath.Join(f.dir, "Docs", "scan.pdf")}}})
+	items, _ := f.store.Queue("")
+	id := items[0].ID
+
+	if code, body := f.do(t, "POST", "/api/queue/approve", `{"ids":[1],"names":{"1":"../escape.pdf"}}`, bearer); code != 400 {
+		t.Fatalf("path in name: %d %s", code, body)
+	}
+	code, body := f.do(t, "POST", "/api/queue/approve", `{"ids":[`+itoa(id)+`],"names":{"`+itoa(id)+`":"2026 Comcast.pdf"}}`, bearer)
+	var resp struct {
+		PlanID string `json:"plan_id"`
+		Done   int    `json:"done"`
+	}
+	json.Unmarshal([]byte(body), &resp)
+	if code != 200 || resp.Done != 1 {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "Docs", "2026 Comcast.pdf")); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, body := f.do(t, "POST", "/api/history/"+resp.PlanID+"/undo", "", bearer); code != 200 || !strings.Contains(body, `"reverted":1`) {
+		t.Fatalf("undo: %d %s", code, body)
+	}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatal("file not restored")
+	}
+	if code, _ := f.do(t, "POST", "/api/history/"+resp.PlanID+"/undo", "", bearer); code != 409 {
+		t.Fatalf("second undo: %d", code)
+	}
+}
+
+func TestRejectAndStatus(t *testing.T) {
+	f := newFixture(t)
+	a := filepath.Join(f.dir, "a.txt")
+	os.WriteFile(a, []byte("x"), 0o644)
+	f.store.SyncQueue(f.dir, []string{a}, [][]core.Action{{{Kind: core.KindMove, From: a, To: a + ".moved"}}})
+	items, _ := f.store.Queue("")
+
+	if code, body := f.do(t, "POST", "/api/queue/reject", `{"ids":[`+itoa(items[0].ID)+`]}`, bearer); code != 204 {
+		t.Fatalf("reject: %d %s", code, body)
+	}
+	if code, body := f.do(t, "POST", "/api/queue/reject", `{"ids":[999]}`, bearer); code != 404 {
+		t.Fatalf("unknown id: %d %s", code, body)
+	}
+	_, body := f.do(t, "GET", "/api/status", "", bearer)
+	if !strings.Contains(body, `"queued":0`) || !strings.Contains(body, `"mode":"review"`) {
+		t.Fatalf("status %s", body)
+	}
+}
+
+func itoa(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}

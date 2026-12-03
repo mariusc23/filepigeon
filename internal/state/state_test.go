@@ -20,21 +20,21 @@ func open(t *testing.T) *Store {
 
 func TestPendingReturnsLatestPlanWithUnrevertedEntries(t *testing.T) {
 	s := open(t)
-	if id, entries, err := s.Pending(); err != nil || id != "" || entries != nil {
+	if id, entries, err := s.Pending(""); err != nil || id != "" || entries != nil {
 		t.Fatalf("empty store: %q %v %v", id, entries, err)
 	}
 	s.Record("p1", core.Action{Kind: core.KindMove, From: "/a", To: "/b"})
 	s.Record("p2", core.Action{Kind: core.KindTrash, From: "/c", To: "/t/c", Reason: "rule x"})
 	s.Record("p2", core.Action{Kind: core.KindMove, From: "/d", To: "/e"})
 
-	id, entries, err := s.Pending()
+	id, entries, err := s.Pending("")
 	if err != nil || id != "p2" || len(entries) != 2 || entries[0].Action.Kind != core.KindTrash || entries[0].Action.Reason != "rule x" {
 		t.Fatalf("pending: %q %+v %v", id, entries, err)
 	}
 	for _, e := range entries {
 		s.MarkReverted(e.ID)
 	}
-	if id, entries, _ := s.Pending(); id != "p1" || len(entries) != 1 {
+	if id, entries, _ := s.Pending(""); id != "p1" || len(entries) != 1 {
 		t.Fatalf("after revert: %q %+v", id, entries)
 	}
 }
@@ -61,7 +61,7 @@ func TestWasCopiedIgnoresRevertedCopies(t *testing.T) {
 			t.Errorf("WasCopied(%s) = %v, %v; want %v", hash, got, err, want)
 		}
 	}
-	_, entries, _ := s.Pending()
+	_, entries, _ := s.Pending("")
 	s.MarkReverted(entries[0].ID)
 	if got, _ := s.WasCopied("h1"); got {
 		t.Error("a reverted copy still counts")
@@ -85,7 +85,7 @@ func TestOpenMigratesAnOldDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if id, entries, err := s.Pending(); err != nil || id != "old" || len(entries) != 1 {
+	if id, entries, err := s.Pending(""); err != nil || id != "old" || len(entries) != 1 {
 		t.Fatalf("after migration: %q %+v %v", id, entries, err)
 	}
 	if err := s.Record("new", core.Action{Kind: core.KindCopy, From: "/x", To: "/y", Hash: "h"}); err != nil {

@@ -15,7 +15,7 @@ tool is in daily use.
 | Delete | filepigeon never deletes. The strongest action is "move to trash". |
 | Trash | Keep Finder's "Put Back" on macOS: run `/usr/bin/trash` (macOS 15+), which needs no cgo. Use the freedesktop trash spec on Linux. |
 | Rename | Renames follow the folder mode only when `auto_rename: true` (CLI: `--auto-rename`). If it is off in an `auto` folder, the file moves with its current name and the rename goes to review. |
-| Rules | The first matching rule decides. A rule owns its files: the folder `rename` applies only to files that no rule matched, or that the built-in `extensions` rule matched. Bundles are never renamed. A rule must have at least one condition. |
+| Rules | The first matching rule decides. A rule owns its files: the folder `rename` applies only to files that no rule matched, or that the built-in `extensions` rule matched. `extensions` sorts only into configured categories. Bundles are never renamed. A rule must have at least one condition. |
 | Copy mode | A folder with `copy: true` (CLI: `--copy`) copies files into `dest` and leaves the originals. Content that was copied before is skipped, by a hash of size plus the first and last MiB. Trash rules do nothing in copy mode. Undo moves the copies to the trash. `copy` and `recursive` need a `dest` outside the folder. |
 | Indexes | The index file lives inside the folder it describes. With `recursive: true`, each subfolder gets its own index. |
 
@@ -88,7 +88,8 @@ Goal: you run `filepigeon plan ~/Downloads` every day and trust the output.
 - [x] Copy mode (`copy`, `--copy`) and recursive scans (`recursive`, `--recursive`),
       for example from a camera card into a photo library.
 - [x] Rules engine. Match on extension, content type, name glob, size, age,
-      date added, and download source. Actions: move, rename, trash.
+      date added, download source, and the LLM's category. Actions: move,
+      rename, trash.
 - [x] Categories with descriptions from config, sent to the LLM.
 - [x] Rename templates. The LLM extracts the fields (`date`, `vendor`,
       `doc_type`, `title`) as structured output. Rules fill fixed fields.
@@ -123,19 +124,23 @@ structured output, category choice and field extraction work.
 
 Goal: filepigeon runs all the time and you review its plans in a browser.
 
-- [ ] `serve` runs every folder in the config: watchers, cron schedules, a job
-      queue, and pause/resume.
-- [ ] Plans are stored. `review` folders queue plans; `auto` folders apply them.
-      Until then, a rename held for review in an `auto` folder is only printed,
-      and the next `plan -o` + `apply` picks it up.
-- [ ] HTTP API with a local token. Server-sent events for live updates.
+- [x] `serve` runs every folder in the config: watchers, cron schedules
+      (`schedule: "@daily"`, `"0 9 * * 1"`), one run queue, and
+      `pause`/`resume`. `watch` does the same in the foreground for chosen
+      folders. `status` shows each folder.
+- [x] Review queue in SQLite, one item per file. `review` folders queue their
+      actions; `auto` folders apply them and queue only held renames.
+      `review`, `review approve`, `review reject` in the CLI.
+- [x] HTTP API with a local token. Server-sent events for live updates.
+      `filepigeon open` opens the UI signed in.
 - [ ] The CLI uses the daemon when it runs, and works alone when it does not.
-- [ ] Web UI:
-  - review queue: approve, reject, or edit a target;
+- [x] Web UI:
+  - review queue: approve, reject, or change the proposed name first;
+  - folders: queue size, last run, run now, pause and resume;
   - activity feed;
   - history with undo for each plan;
-  - provider and model settings: detect Ollama on `:11434` and LM Studio on
-    `:1234`.
+  - models: provider status, and Ollama on `:11434` and LM Studio on
+    `:1234` when they run. Editing providers comes with the config editor.
 - [ ] **Folder indexes:**
   - write CSV, TXT or Markdown inside the indexed folder, with configurable
     columns; with `recursive: true`, write one index per subfolder;

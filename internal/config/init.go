@@ -5,7 +5,9 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"text/template"
@@ -99,4 +101,42 @@ func Render(opts InitOptions) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func Probe(ctx context.Context, p Provider) string {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(p.URL, "/")+"/models", nil)
+	if err != nil {
+		return err.Error()
+	}
+	if p.APIKeyEnv != "" {
+		if key := os.Getenv(p.APIKeyEnv); key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		} else {
+			return fmt.Sprintf("$%s is not set", p.APIKeyEnv)
+		}
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Sprintf("not reachable at %s", p.URL)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Sprintf("%s answered %s", p.URL, resp.Status)
+	}
+	var models struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&models); err != nil {
+		return fmt.Sprintf("%s: unexpected /models response", p.URL)
+	}
+	for _, m := range models.Data {
+		if m.ID == p.Model {
+			return fmt.Sprintf("ok, %s is available", p.Model)
+		}
+	}
+	return fmt.Sprintf("reachable, but %s is not in its %d models", p.Model, len(models.Data))
 }

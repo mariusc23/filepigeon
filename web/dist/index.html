@@ -3,10 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title>filepigeon</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
 </head>
 <body>
-  <h1>filepigeon</h1>
-  <p>Server is running. The web UI is not built yet.</p>
+  <header class="bar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M6 20c2-7 8-11 15-10l5-3-1 5c2 2 2 6 0 8-3 4-10 5-15 3l-5 3 1-6z" />
+        <circle cx="21" cy="13" r="1.4" />
+      </svg>
+      <span>filepigeon</span>
+    </div>
+    <nav class="tabs" aria-label="Views">
+      <a href="#review" data-view="review">Review <span class="count" id="review-count" hidden></span></a>
+      <a href="#folders" data-view="folders">Folders</a>
+      <a href="#history" data-view="history">History</a>
+      <a href="#activity" data-view="activity">Activity</a>
+      <a href="#models" data-view="models">Models</a>
+    </nav>
+    <div class="global">
+      <span class="live" id="live" title="Live updates are off">Offline</span>
+      <button type="button" class="quiet" id="pause-all">Pause all</button>
+    </div>
+  </header>
+  <main id="view" tabindex="-1" aria-live="polite"></main>
+  <div class="toast" id="toast" role="status" hidden></div>
 </body>
 </html>

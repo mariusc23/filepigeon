@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,13 +19,14 @@ type Rule struct {
 }
 
 type Match struct {
-	Ext    StringList `yaml:"ext"`
-	Type   StringList `yaml:"type"`
-	Name   StringList `yaml:"name"`
-	Source StringList `yaml:"source"`
-	Size   string     `yaml:"size"`
-	Age    string     `yaml:"age"`
-	Added  string     `yaml:"added"`
+	Ext      StringList `yaml:"ext"`
+	Type     StringList `yaml:"type"`
+	Name     StringList `yaml:"name"`
+	Source   StringList `yaml:"source"`
+	Category StringList `yaml:"category"`
+	Size     string     `yaml:"size"`
+	Age      string     `yaml:"age"`
+	Added    string     `yaml:"added"`
 }
 
 type RuleAction struct {
@@ -207,15 +209,16 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 		at := c.at
 		preds = append(preds, func(f core.File) bool { return compare(op, int64(time.Since(at(f))), n) })
 	}
-	if len(preds) == 0 {
+	if len(preds) == 0 && len(m.Category) == 0 {
 		return fail("match is empty; a rule must match on at least one condition")
 	}
 
 	a := r.Action
 	out := core.Rule{
-		Name:     name,
-		Trash:    a.Trash,
-		Category: a.Category,
+		Name:            name,
+		ModelCategories: m.Category,
+		Trash:           a.Trash,
+		Category:        a.Category,
 		Match: func(f core.File) bool {
 			for _, p := range preds {
 				if !p(f) {
@@ -331,19 +334,23 @@ var extensionCategories = map[string][]string{
 	"Video":        {".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm"},
 }
 
-func builtinRules(name string) ([]core.Rule, bool) {
+func builtinRules(name string, categories []core.Category) ([]core.Rule, bool) {
 	if name != "extensions" {
 		return nil, false
 	}
 	var rules []core.Rule
-	for _, c := range core.DefaultCategories {
+	for _, def := range core.DefaultCategories {
+		i := slices.IndexFunc(categories, func(c core.Category) bool { return strings.EqualFold(c.Name, def.Name) })
+		if i < 0 {
+			continue
+		}
 		exts := map[string]bool{}
-		for _, e := range extensionCategories[c.Name] {
+		for _, e := range extensionCategories[def.Name] {
 			exts[e] = true
 		}
 		rules = append(rules, core.Rule{
 			Name:            "extensions",
-			Category:        c.Name,
+			Category:        categories[i].Name,
 			Match:           func(f core.File) bool { return exts[f.Ext()] },
 			UseFolderRename: true,
 		})

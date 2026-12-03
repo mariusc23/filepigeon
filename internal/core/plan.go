@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,25 @@ func (p Plan) Auto() Plan {
 	return auto
 }
 
+func NewPlanID(now time.Time) string {
+	return now.UTC().Format("20060102T150405") + "-" + rand.Text()[:6]
+}
+
+// Groups splits the actions into one group for each file. Build adds the
+// actions for a file one after the other, and a later action starts where the
+// one before it ended.
+func (p Plan) Groups() [][]Action {
+	var groups [][]Action
+	for i, a := range p.Actions {
+		if i > 0 && a.From == p.Actions[i-1].To {
+			groups[len(groups)-1] = append(groups[len(groups)-1], a)
+			continue
+		}
+		groups = append(groups, []Action{a})
+	}
+	return groups
+}
+
 func (p Plan) ReviewCount() int {
 	n := 0
 	for _, a := range p.Actions {
@@ -70,12 +90,13 @@ var DefaultCategories = []Category{
 }
 
 type Rule struct {
-	Name     string
-	Match    func(File) bool
-	Trash    bool
-	Dir      Template
-	Category string
-	Rename   Template
+	Name            string
+	Match           func(File) bool
+	ModelCategories []string
+	Trash           bool
+	Dir             Template
+	Category        string
+	Rename          Template
 	// UseFolderRename is for rules that only choose a location, such as the built-in extension rules.
 	UseFolderRename bool
 }
@@ -119,21 +140,28 @@ func (p Planner) now() time.Time {
 
 func (p Planner) Decide(ctx context.Context, f File) (Decision, error) {
 	var d Decision
+	m := &modelAnswers{model: p.Model, file: f}
 	var rule *Rule
 	for i := range p.Rules {
-		if p.Rules[i].Match(f) {
-			rule = &p.Rules[i]
-			break
+		r := &p.Rules[i]
+		if !r.Match(f) {
+			continue
 		}
+		if len(r.ModelCategories) > 0 {
+			if err := m.ask(ctx, true, p.fieldsFrom(f, i)); err != nil {
+				return Decision{}, err
+			}
+			if !m.gotCategory || !slices.Contains(r.ModelCategories, m.answer.Category) {
+				continue
+			}
+		}
+		rule = r
+		break
 	}
 	rename, dirTpl, category := p.Rename, Template{}, ""
 	if rule != nil {
 		d.Rule = rule.Name
 		d.Reason = "rule " + rule.Name
-		if rule.Trash {
-			d.Trash = true
-			return d, nil
-		}
 		dirTpl, category = rule.Dir, rule.Category
 		if !rule.UseFolderRename {
 			rename = rule.Rename
@@ -142,34 +170,28 @@ func (p Planner) Decide(ctx context.Context, f File) (Decision, error) {
 	if f.Bundle {
 		rename = Template{}
 	}
+	if rule == nil || !rule.Trash {
+		if err := m.ask(ctx, rule == nil, modelFields(dirTpl, rename)); err != nil {
+			return Decision{}, err
+		}
+	}
+	if m.answer != nil {
+		d.Answer = m.answer
+		d.Reason = strings.TrimPrefix(d.Reason+"; "+m.answer.Reason, "; ")
+	}
+	if rule != nil && rule.Trash {
+		d.Trash = true
+		return d, nil
+	}
+	if rule == nil && m.gotCategory {
+		category = m.answer.Category
+	}
 
-	wantCategory := rule == nil
-	var fields []string
-	for _, t := range []Template{dirTpl, rename} {
-		for _, field := range t.Fields() {
-			if !slices.Contains(BuiltinFields, field) && !slices.Contains(fields, field) {
-				fields = append(fields, field)
-			}
-		}
-	}
 	values := Values{}
-	if p.Model != nil && (wantCategory || len(fields) > 0) {
-		ans, err := p.Model.Ask(ctx, f, wantCategory, fields)
-		if err != nil {
-			return Decision{}, fmt.Errorf("ask model about %s: %w", f.Name(), err)
-		}
-		d.Answer = &ans
-		d.Reason = strings.TrimPrefix(d.Reason+"; "+ans.Reason, "; ")
-		if wantCategory {
-			category = ans.Category
-		}
-		for k, v := range ans.Fields {
-			values[k] = v
-		}
+	if m.answer != nil {
+		maps.Copy(values, m.answer.Fields)
 	}
-	for k, v := range builtinValues(f, category, p.now()) {
-		values[k] = v
-	}
+	maps.Copy(values, builtinValues(f, category, p.now()))
 
 	switch {
 	case !dirTpl.IsZero():
@@ -191,9 +213,71 @@ func (p Planner) Decide(ctx context.Context, f File) (Decision, error) {
 	return d, nil
 }
 
+// fieldsFrom gets the fields that the remaining rules and the folder rename
+// can use. A category rule asks for these fields together with the category,
+// so that one model call is usually sufficient.
+func (p Planner) fieldsFrom(f File, i int) []string {
+	var tpls []Template
+	if !f.Bundle {
+		tpls = append(tpls, p.Rename)
+	}
+	for _, r := range p.Rules[i:] {
+		if !r.Match(f) {
+			continue
+		}
+		tpls = append(tpls, r.Dir)
+		if !f.Bundle {
+			tpls = append(tpls, r.Rename)
+		}
+	}
+	return modelFields(tpls...)
+}
+
+func modelFields(tpls ...Template) []string {
+	var fields []string
+	for _, t := range tpls {
+		for _, field := range t.Fields() {
+			if !slices.Contains(BuiltinFields, field) && !slices.Contains(fields, field) {
+				fields = append(fields, field)
+			}
+		}
+	}
+	return fields
+}
+
+type modelAnswers struct {
+	model       Model
+	file        File
+	answer      *Answer
+	gotCategory bool
+	asked       []string
+}
+
+func (m *modelAnswers) ask(ctx context.Context, wantCategory bool, fields []string) error {
+	wantCategory = wantCategory && !m.gotCategory
+	fields = slices.DeleteFunc(slices.Clone(fields), func(k string) bool { return slices.Contains(m.asked, k) })
+	if m.model == nil || (!wantCategory && len(fields) == 0) {
+		return nil
+	}
+	ans, err := m.model.Ask(ctx, m.file, wantCategory, fields)
+	if err != nil {
+		return fmt.Errorf("ask model about %s: %w", m.file.Name(), err)
+	}
+	m.asked = append(m.asked, fields...)
+	if m.answer == nil {
+		m.answer = &Answer{Fields: map[string]string{}, Reason: ans.Reason}
+	}
+	if wantCategory {
+		m.answer.Category = ans.Category
+		m.gotCategory = true
+	}
+	maps.Copy(m.answer.Fields, ans.Fields)
+	return nil
+}
+
 func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 	plan := Plan{
-		ID:      p.now().UTC().Format("20060102T150405") + "-" + rand.Text()[:6],
+		ID:      NewPlanID(p.now()),
 		Created: p.now().UTC(),
 	}
 	taken := map[string]bool{}

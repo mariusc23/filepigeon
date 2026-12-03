@@ -32,6 +32,25 @@ CREATE TABLE IF NOT EXISTS llm_cache (
 );`,
 	`ALTER TABLE journal ADD COLUMN hash TEXT NOT NULL DEFAULT '';
 CREATE INDEX journal_copy_hash ON journal (hash) WHERE kind = 'copy';`,
+	`CREATE TABLE queue (
+	id      INTEGER PRIMARY KEY,
+	folder  TEXT NOT NULL,
+	path    TEXT NOT NULL UNIQUE,
+	size    INTEGER NOT NULL,
+	mtime   INTEGER NOT NULL,
+	actions TEXT NOT NULL,
+	status  TEXT NOT NULL,
+	error   TEXT NOT NULL DEFAULT '',
+	updated TEXT NOT NULL
+);
+CREATE INDEX queue_folder ON queue (folder);
+CREATE TABLE folders (
+	path       TEXT PRIMARY KEY,
+	paused     INTEGER NOT NULL DEFAULT 0,
+	last_run   TEXT NOT NULL DEFAULT '',
+	last_error TEXT NOT NULL DEFAULT '',
+	applied    INTEGER NOT NULL DEFAULT 0
+);`,
 }
 
 type Store struct {
@@ -88,14 +107,15 @@ func (s *Store) Record(planID string, a core.Action) error {
 	return err
 }
 
-func (s *Store) Pending() (string, []core.JournalEntry, error) {
-	var planID string
-	err := s.db.QueryRow(`SELECT plan_id FROM journal WHERE reverted = 0 ORDER BY id DESC LIMIT 1`).Scan(&planID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, nil
-	}
-	if err != nil {
-		return "", nil, err
+func (s *Store) Pending(planID string) (string, []core.JournalEntry, error) {
+	if planID == "" {
+		err := s.db.QueryRow(`SELECT plan_id FROM journal WHERE reverted = 0 ORDER BY id DESC LIMIT 1`).Scan(&planID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	rows, err := s.db.Query(
 		`SELECT id, kind, from_path, to_path, reason FROM journal WHERE plan_id = ? AND reverted = 0 ORDER BY id`, planID)

@@ -20,7 +20,9 @@ providers:
   #   api_key_env: OPENROUTER_API_KEY   # run with: fnox exec -P <profile> -- filepigeon ...
 
 # The LLM may only answer with one of these names. The descriptions go into the prompt.
-# The built-in "extensions" rule uses the same names, except Finance.
+# The built-in "extensions" rule sorts by file extension into the names it knows:
+# Archives, Audio, Code, Documents, Images, Installers, Spreadsheets and Video.
+# It skips a name that is not in this list.
 categories:
   Archives: zip and other compressed files
   Audio: music, podcasts and recordings
@@ -36,7 +38,7 @@ categories:
 folders:
   - path: ~/Downloads
     dest: ~/Downloads              # category folders go inside Downloads
-    mode: review                   # review: only plan. auto: `watch` applies plans.
+    mode: review                   # review: `serve` queues actions for `filepigeon review`. auto: it applies them.
 {{- if .Default}}
     provider: {{.Default}}
     rename: "{date} {vendor} {doc_type}"   # for files that no rule or only "extensions" matched
@@ -51,6 +53,7 @@ folders:
   #   dest: ~/Pictures/Library
   #   copy: true
   #   recursive: true              # include subfolders such as DCIM/100CANON
+  #   schedule: "@every 1h"        # run on a schedule instead of on change; cron syntax works too
   #   rules: [extensions]
 {{- else -}}
 folders: []
@@ -63,11 +66,12 @@ folders: []
 #   ext:  [pdf, docx]           type: image | video | audio | text | pdf | archive | installer | image/png | video/*
 #   name: "Screenshot *"        source: chase.com (download site, subdomains included)
 #   size: ">10MB"               age: ">7d" (since modified)    added: ">14d" (since added)
+#   category: Finance           the LLM's category; the folder needs a provider
 # Actions: trash | { move: dir template, rename: name template } | { category: Name, rename: ... }
 # Relative move folders are inside the folder's dest.
 # Template fields: name ext category created modified now source, plus any field the LLM fills,
 # such as date vendor doc_type title amount. Dates take a format: {created:yyyy-mm}.
-# The built-in rule "extensions" sorts by file extension into default categories.
+# The built-in rule "extensions" sorts by file extension into the categories above.
 rules:
   installers:
     match: { ext: [dmg, pkg], age: ">30d" }
@@ -78,3 +82,6 @@ rules:
   # bank:
   #   match: { source: chase.com, type: pdf }
   #   action: { move: "Finance/Bank/{created:yyyy}", rename: "{date} Chase {doc_type}" }
+  # finance:
+  #   match: { category: Finance, type: pdf }
+  #   action: { move: "~/Documents/Finance/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }

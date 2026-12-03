@@ -146,7 +146,7 @@ func printPlan(w io.Writer, folder config.Folder, p core.Plan) {
 		fmt.Fprintf(w, "  %d file(s) left alone: no rule or category\n", n)
 	}
 	if n := p.ReviewCount(); n > 0 {
-		fmt.Fprintf(w, "  %d action(s) need review: apply them with `plan -o plan.json` and `apply plan.json`, or set auto_rename\n", n)
+		fmt.Fprintf(w, "  %d action(s) need review: `serve` and `watch` queue them for `filepigeon review`, or use `plan -o plan.json` and `apply plan.json`\n", n)
 	}
 }
 

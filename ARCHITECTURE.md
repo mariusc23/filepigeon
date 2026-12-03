@@ -10,7 +10,7 @@ three share one Go core and one binary.
 |---|---|---|
 | Language | Go | Single static binary, easy cross-compilation, good fit for daemons. |
 | CLI | `spf13/cobra` | Subcommands, help, and shell completion. |
-| Web UI | SPA built into `web/dist`, embedded with `go:embed` | `filepigeon serve` ships the UI with no extra files. |
+| Web UI | Plain HTML, CSS and ES modules in `web/dist`, embedded with `go:embed`. No build step. | `go build` makes the whole product. The UI is a few views over a JSON API, so a framework would add a Node toolchain and little else. |
 | Desktop | Wails v3 (tray + window) | Uses the system webview and renders the same SPA. |
 | File watching | `fsnotify` + periodic reconcile scan | Watchers drop events. The scan is the source of truth. |
 | LLM | One OpenAI-compatible client with JSON-schema output | Ollama, LM Studio, llama.cpp, vLLM and OpenRouter all accept it. Native SDKs come later if a provider needs them. |
@@ -21,15 +21,16 @@ three share one Go core and one binary.
 ## Layout
 
 ```
-cmd/filepigeon/     the binary: plan, apply, undo, watch, serve
+cmd/filepigeon/     the binary: plan, apply, undo, watch, serve, review, pause, status
 internal/core/      file signals, rules, templates, planner, apply/undo, safe moves
 internal/config/    YAML config, rule compiler, built-in rules
 internal/extract/   text extraction per file type (plain text, PDF, OOXML)
 internal/llm/       model over an OpenAI-compatible API, answer cache
-internal/state/     SQLite: journal and LLM cache
+internal/state/     SQLite: journal, LLM cache, review queue, folder state
 internal/trash/     macOS /usr/bin/trash (keeps Put Back), freedesktop trash
-internal/daemon/    HTTP server, folder watcher
-web/                SPA source and embedded build output (web/dist)
+internal/daemon/    folder watcher, run queue and schedules
+internal/server/    HTTP API, token auth, event stream
+web/dist/           the web UI, embedded in the binary
 desktop/            Wails v3 shell (not created yet)
 ```
 
@@ -51,12 +52,54 @@ scan ─▶ extract ─▶ classify (rules, then LLM) ─▶ Plan ─▶ review 
    action at a time, so an interrupted undo can run again.
 4. **Rules come first.** Small local models are inconsistent. Extension and
    metadata rules decide what they can. The LLM only gets the rest, and it
-   must answer from a fixed category list.
+   must answer from a fixed category list. A rule can also match on the
+   LLM's category (`match: { category: Finance }`). The planner asks the
+   model only when a category rule's other conditions match, and asks for
+   the category and every field the remaining rules can use in one call.
 
 ## Processes
 
 Only one process may own the watchers. The CLI talks to a running daemon over
 its local API and falls back to in-process work for one-off commands.
+
+Until the API exists, the CLI and the daemon share the SQLite state:
+
+- **One run at a time.** Watchers and schedules only add a folder to the run
+  queue. One worker runs the folders one by one, so LLM calls and file
+  changes never overlap. A folder with `schedule` runs only on its schedule;
+  other folders are watched.
+- **Review queue.** A run applies what may run without review (`auto`
+  folders, except held renames) and syncs the rest into the `queue` table:
+  one row for each file, keyed by its path. A new scan updates the row
+  instead of adding one. A row goes away when its file goes away or no
+  longer gets an action. A rejected file stays out until its size or mtime
+  changes. `review approve` applies the chosen rows as one plan, so `undo`
+  reverses them together.
+- **Pause.** `pause` and `resume` write a flag in the `folders` table. The
+  daemon reads it before each run and polls it every 5 seconds to restart
+  folders that it skipped.
+
+### API and web UI
+
+`serve` runs the daemon and the HTTP API in one process.
+
+- **Token.** `serve` creates a random token in `token` next to the state
+  database (mode 0600). `filepigeon open` opens the UI with the token in the
+  URL fragment, which the browser does not send to the server. The page
+  trades it for an `HttpOnly`, `SameSite=Strict` cookie, then removes it
+  from the address bar. Scripts can send it as a bearer token instead.
+- **Other local pages.** `SameSite` does not separate ports, so a page on
+  another local port could send the cookie. The API refuses a cookie request
+  that is not a GET unless `Origin` is the API's own origin.
+- **DNS rebinding.** On a loopback address, the server refuses requests whose
+  `Host` is not a loopback name with the right port.
+- **Live updates.** `/api/events` is a server-sent event stream. The daemon
+  publishes after each run, and the API after each change. The UI reloads
+  the current view on each event and every 30 seconds, which also picks up
+  changes that the CLI made.
+- **Edit before approve.** The UI can change the file name of an item's last
+  action. It cannot change the folder, so a name from the browser cannot
+  move a file somewhere else.
 
 - **macOS:** the daemon runs inside the signed `.app` bundle as a login item
   (`SMAppService`). macOS privacy consent (TCC) for Documents, Downloads and
@@ -81,5 +124,15 @@ its local API and falls back to in-process work for one-off commands.
   and need OCR or a vision model.
 - Copy mode treats two files as the same when size, first MiB and last MiB
   match. Two large files that differ only in the middle count as one.
-- The HTTP API has no authentication. `serve` listens on loopback by default.
-- Schedules in the config are parsed but not run until the M2 daemon.
+- The CLI does not use the API yet. It works on the state database
+  directly, so the UI learns about CLI changes only on its 30-second
+  refresh.
+- The UI cannot edit the config yet. Folders, rules and providers are
+  read-only there.
+- The CLI's `apply`, `undo` and `review approve` do not lock against a
+  running daemon. They can race with a run on the same files.
+- Nothing stops two daemons on the same state. `serve` holds its port, but
+  `watch` holds nothing.
+- The daemon reads the config once. Restart it after a change.
+- Undo of an approved rename in an `auto` folder does not queue it again,
+  because the file is in a subfolder that the scan does not visit.

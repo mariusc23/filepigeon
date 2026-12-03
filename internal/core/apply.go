@@ -15,7 +15,9 @@ type JournalEntry struct {
 
 type Journal interface {
 	Record(planID string, a Action) error
-	Pending() (planID string, entries []JournalEntry, err error)
+	// Pending returns the entries of planID that are not reverted. An empty
+	// planID means the last plan that has such entries.
+	Pending(planID string) (string, []JournalEntry, error)
 	MarkReverted(id int64) error
 }
 
@@ -52,7 +54,11 @@ func Apply(plan Plan, j Journal, t Trash) (int, error) {
 }
 
 func Undo(j Journal, t Trash) (string, int, error) {
-	planID, entries, err := j.Pending()
+	return UndoPlan(j, t, "")
+}
+
+func UndoPlan(j Journal, t Trash, planID string) (string, int, error) {
+	planID, entries, err := j.Pending(planID)
 	if err != nil {
 		return "", 0, err
 	}

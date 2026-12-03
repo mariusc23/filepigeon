@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robfig/cron/v3"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/mariusc23/filepigeon/internal/core"
@@ -155,6 +156,18 @@ func (c *Config) Validate() error {
 		if _, err := r.Compile(name); err != nil {
 			errs = append(errs, err)
 		}
+		for _, cat := range r.Match.Category {
+			if !slices.ContainsFunc(c.CategoryList(), func(k core.Category) bool { return k.Name == cat }) {
+				fail("rule %s: category %q is not in categories", name, cat)
+			}
+		}
+	}
+	if extRules, _ := builtinRules("extensions", c.CategoryList()); len(extRules) == 0 && slices.ContainsFunc(c.Folders, func(f Folder) bool { return slices.Contains(f.Rules, "extensions") }) {
+		names := make([]string, len(core.DefaultCategories))
+		for i, d := range core.DefaultCategories {
+			names[i] = d.Name
+		}
+		fail("rule extensions does nothing: categories has none of %s", strings.Join(names, ", "))
 	}
 	seen := map[string]bool{}
 	for i, f := range c.Folders {
@@ -182,12 +195,19 @@ func (c *Config) Validate() error {
 			fail("%s: unknown provider %q", where, f.Provider)
 		}
 		for _, r := range f.Rules {
-			if _, ok := c.Rules[r]; !ok && !slices.Contains(BuiltinRuleNames, r) {
+			rule, ok := c.Rules[r]
+			switch {
+			case !ok && !slices.Contains(BuiltinRuleNames, r):
 				fail("%s: unknown rule %q", where, r)
+			case len(rule.Match.Category) > 0 && f.Provider == "":
+				fail("%s: rule %s matches on category, so the folder needs a provider", where, r)
 			}
 		}
 		if _, err := core.ParseTemplate(f.Rename); err != nil {
 			fail("%s: rename: %w", where, err)
+		}
+		if _, err := f.ParseSchedule(); err != nil {
+			fail("%s: schedule: %w", where, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -199,6 +219,14 @@ func (f Folder) ScanOptions(defaultSettle time.Duration) core.ScanOptions {
 		settle = defaultSettle
 	}
 	return core.ScanOptions{Settle: settle, Recursive: f.Recursive}
+}
+
+// ParseSchedule returns nil when the folder has no schedule.
+func (f Folder) ParseSchedule() (cron.Schedule, error) {
+	if f.Schedule == "" {
+		return nil, nil
+	}
+	return cron.ParseStandard(f.Schedule)
 }
 
 func (f Folder) CheckLayout() error {
@@ -215,7 +243,7 @@ func (f Folder) CheckLayout() error {
 func (c *Config) FolderRules(f Folder) ([]core.Rule, error) {
 	var rules []core.Rule
 	for _, name := range f.Rules {
-		if builtin, ok := builtinRules(name); ok {
+		if builtin, ok := builtinRules(name, c.CategoryList()); ok {
 			rules = append(rules, builtin...)
 			continue
 		}

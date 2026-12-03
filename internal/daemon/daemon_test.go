@@ -2,34 +2,13 @@ package daemon
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"net/http/httptest"
+	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
-	"testing/fstest"
 	"time"
 )
-
-func TestHandlerServesHealthAndUI(t *testing.T) {
-	ui := fstest.MapFS{"index.html": {Data: []byte("<h1>filepigeon</h1>")}}
-	srv := httptest.NewServer(NewHandler(ui))
-	defer srv.Close()
-
-	for path, want := range map[string]string{"/api/health": `"ok"`, "/": "filepigeon"} {
-		resp, err := http.Get(srv.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), want) {
-			t.Errorf("GET %s: %d %q", path, resp.StatusCode, body)
-		}
-	}
-}
 
 func TestWatcherRunsOnStartAndAfterChangesSettle(t *testing.T) {
 	dir := t.TempDir()
@@ -91,5 +70,72 @@ func TestWatcherRunsAgainWhenAskedToRetry(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("call %d did not happen", i+1)
 		}
+	}
+}
+
+type every time.Duration
+
+func (e every) Next(t time.Time) time.Time { return t.Add(time.Duration(e)) }
+
+func TestDaemonRunsFoldersOneAtATimeAndHonorsPause(t *testing.T) {
+	watched, scheduled := t.TempDir(), "/scheduled"
+	var (
+		mu      sync.Mutex
+		running int
+		overlap bool
+		paused  = map[string]bool{scheduled: true}
+		runs    = map[string]int{}
+	)
+	run := func(path string) func(context.Context) (time.Duration, error) {
+		return func(context.Context) (time.Duration, error) {
+			mu.Lock()
+			running++
+			overlap = overlap || running > 1
+			runs[path]++
+			mu.Unlock()
+			time.Sleep(20 * time.Millisecond)
+			mu.Lock()
+			running--
+			mu.Unlock()
+			return 0, nil
+		}
+	}
+	d := &Daemon{
+		Folders: []Folder{
+			{Path: watched, Run: run(watched)},
+			{Path: scheduled, Schedule: every(30 * time.Millisecond), Run: run(scheduled)},
+		},
+		Debounce:   10 * time.Millisecond,
+		Rescan:     40 * time.Millisecond,
+		PausePoll:  10 * time.Millisecond,
+		RetryWatch: time.Hour,
+		Paused: func(p string) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return paused[p]
+		},
+		Log: slog.New(slog.DiscardHandler),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- d.Run(ctx) }()
+
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	if runs[scheduled] != 0 || runs[watched] < 2 {
+		t.Errorf("while paused: runs %v", runs)
+	}
+	paused[scheduled] = false
+	mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if runs[scheduled] < 2 || overlap {
+		t.Fatalf("after resume: runs %v, overlap %v", runs, overlap)
 	}
 }

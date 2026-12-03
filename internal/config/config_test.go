@@ -29,6 +29,7 @@ providers:
 categories:
   Finance: receipts and invoices
   Manuals:
+  images:
 folders:
   - path: `+downloads+`
     provider: local
@@ -50,7 +51,7 @@ rules:
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Categories; len(got) != 2 || got[0] != (core.Category{Name: "Finance", Description: "receipts and invoices"}) || got[1].Name != "Manuals" {
+	if got := cfg.Categories; len(got) != 3 || got[0] != (core.Category{Name: "Finance", Description: "receipts and invoices"}) || got[1].Name != "Manuals" {
 		t.Fatalf("categories %+v", got)
 	}
 	f, ok := cfg.Folder(downloads)
@@ -58,8 +59,41 @@ rules:
 		t.Fatalf("folder %+v, %v", f, ok)
 	}
 	rules, err := cfg.FolderRules(f)
-	if err != nil || len(rules) != 1+len(core.DefaultCategories) || !rules[0].Trash {
+	if err != nil || len(rules) != 2 || !rules[0].Trash || rules[1].Category != "images" {
 		t.Fatalf("rules %d, %v", len(rules), err)
+	}
+}
+
+func TestExtensionsRuleUsesOnlyConfiguredCategories(t *testing.T) {
+	cfg := &Config{Categories: Categories{{Name: "Finance"}, {Name: "images"}, {Name: "Documents"}}}
+	rules, err := cfg.FolderRules(Folder{Rules: []string{"extensions"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rules {
+		got = append(got, r.Category)
+	}
+	if strings.Join(got, ",") != "Documents,images" {
+		t.Fatalf("categories %v", got)
+	}
+	if !rules[1].Match(core.File{Path: "/x/a.PNG"}) || rules[1].Match(core.File{Path: "/x/a.zip"}) {
+		t.Fatal("images rule matches the wrong extensions")
+	}
+
+	defaults, _ := (&Config{}).FolderRules(Folder{Rules: []string{"extensions"}})
+	if len(defaults) != len(core.DefaultCategories) {
+		t.Fatalf("default categories gave %d rules", len(defaults))
+	}
+}
+
+func TestValidateRejectsExtensionsWithoutKnownCategories(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "categories: [Finance, Taxes]\nfolders:\n  - path: "+t.TempDir()+"\n    rules: [extensions]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "rule extensions does nothing") {
+		t.Fatalf("got %v", err)
 	}
 }
 
@@ -107,6 +141,7 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 folders:
   - path: /does/not/exist
     mode: yolo
+    schedule: "every day"
     provider: missing
     rules: [nope]
     rename: "{broken"
@@ -118,7 +153,7 @@ rules:
 		t.Fatal(err)
 	}
 	err = cfg.Validate()
-	for _, want := range []string{"not a folder", `mode must be`, `unknown provider "missing"`, `unknown rule "nope"`, "rename:", "rule empty: match is empty"} {
+	for _, want := range []string{"not a folder", `mode must be`, `unknown provider "missing"`, `unknown rule "nope"`, "rename:", "schedule:", "rule empty: match is empty"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q: %v", want, err)
 		}
@@ -180,6 +215,44 @@ func TestCompileRejectsBadRules(t *testing.T) {
 	} {
 		if _, err := r.Compile(name); err == nil {
 			t.Errorf("%s: compiled", name)
+		}
+	}
+}
+
+func TestCategoryRulesNeedAKnownCategoryAndAProvider(t *testing.T) {
+	dir := t.TempDir()
+	rules := `
+categories: [Finance, Images]
+rules:
+  finance:
+    match: { category: Finance }
+    action: { move: "~/Finance/{date:yyyy}" }
+  typo:
+    match: { category: Finanse, ext: pdf }
+    action: trash
+`
+	cfg, err := Load(writeConfig(t, rules+"folders:\n  - path: "+dir+"\n    rules: [finance]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cfg.Validate()
+	for _, want := range []string{`rule typo: category "Finanse" is not in categories`, "rule finance matches on category, so the folder needs a provider"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not contain %q: %v", want, err)
+		}
+	}
+
+	rule, err := cfg.Rules["finance"].Compile("finance")
+	if err != nil || !rule.Match(core.File{Path: "/x/a.bin"}) || len(rule.ModelCategories) != 1 {
+		t.Fatalf("compiled %+v, %v", rule, err)
+	}
+}
+
+func TestParseSchedule(t *testing.T) {
+	for spec, ok := range map[string]bool{"": true, "@daily": true, "@every 1h": true, "0 9 * * 1": true, "daily": false} {
+		_, err := Folder{Schedule: spec}.ParseSchedule()
+		if (err == nil) != ok {
+			t.Errorf("%q: %v", spec, err)
 		}
 	}
 }

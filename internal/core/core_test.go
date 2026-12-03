@@ -244,8 +244,7 @@ func (j *memJournal) Record(planID string, a Action) error {
 	return nil
 }
 
-func (j *memJournal) Pending() (string, []JournalEntry, error) {
-	planID := ""
+func (j *memJournal) Pending(planID string) (string, []JournalEntry, error) {
 	for i := len(j.entries) - 1; i >= 0 && planID == ""; i-- {
 		if !j.reverted[j.entries[i].ID] {
 			planID = j.entries[i].PlanID
@@ -475,5 +474,74 @@ func TestApplyCopyKeepsSourceAndUndoTrashesTheCopy(t *testing.T) {
 	}
 	if exists(to) || !exists(filepath.Join(dir, ".Trash", "Tool.app")) || !exists(src) {
 		t.Fatal("undo did not move the copy to the trash")
+	}
+}
+
+func TestCategoryRuleAsksOnceForCategoryAndFields(t *testing.T) {
+	model := &fakeModel{answer: Answer{Category: "Finance", Fields: map[string]string{"date": "2026-11-14", "vendor": "Comcast"}, Reason: "llm m"}}
+	p := Planner{Dest: "/dest", Model: model, Rename: MustTemplate("{title}"), Rules: []Rule{
+		extRule("finance", ".pdf", Rule{ModelCategories: []string{"Finance"}, Dir: MustTemplate("/Finance/{date:yyyy}"), Rename: MustTemplate("{date} {vendor}")}),
+		extRule("pdfs", ".pdf", Rule{Category: "Documents"}),
+	}}
+
+	d, err := p.Decide(context.Background(), File{Path: "/in/scan.pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Rule != "finance" || d.Dir != "/Finance/2026" || d.Name != "2026-11-14 Comcast.pdf" {
+		t.Fatalf("decision %+v", d)
+	}
+	if want := []string{"scan.pdf category=yes fields=title,date,vendor"}; !slices.Equal(model.calls, want) {
+		t.Fatalf("calls %v, want %v", model.calls, want)
+	}
+}
+
+func TestCategoryRuleFallsThroughWhenTheCategoryDiffers(t *testing.T) {
+	model := &fakeModel{answer: Answer{Category: "Images"}}
+	finance := extRule("finance", ".pdf", Rule{ModelCategories: []string{"Finance"}, Trash: true})
+	cases := []struct {
+		name  string
+		rules []Rule
+		want  string
+	}{
+		{"next rule", []Rule{finance, extRule("pdfs", ".pdf", Rule{Category: "Documents"})}, "/dest/Documents"},
+		{"model category", []Rule{finance}, "/dest/Images"},
+	}
+	for _, c := range cases {
+		model.calls = nil
+		p := Planner{Dest: "/dest", Model: model, Rules: c.rules}
+		d, err := p.Decide(context.Background(), File{Path: "/in/a.pdf"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Trash || d.Dir != c.want || len(model.calls) != 1 {
+			t.Errorf("%s: decision %+v, calls %v", c.name, d, model.calls)
+		}
+	}
+}
+
+func TestCategoryRuleNeverMatchesWithoutAModel(t *testing.T) {
+	p := Planner{Dest: "/dest", Rules: []Rule{
+		extRule("finance", ".pdf", Rule{ModelCategories: []string{"Finance"}, Trash: true}),
+	}}
+	d, err := p.Decide(context.Background(), File{Path: "/in/a.pdf"})
+	if err != nil || d.Trash || d.Rule != "" {
+		t.Fatalf("decision %+v, %v", d, err)
+	}
+}
+
+func TestPlanGroupsChainedActionsByFile(t *testing.T) {
+	p := Plan{Actions: []Action{
+		{Kind: KindMove, From: "/in/a.pdf", To: "/in/Docs/a.pdf"},
+		{Kind: KindMove, From: "/in/Docs/a.pdf", To: "/in/Docs/2026 a.pdf", Review: true},
+		{Kind: KindTrash, From: "/in/b.dmg"},
+		{Kind: KindMove, From: "/in/c.png", To: "/in/Images/c.png"},
+	}}
+	var sizes []int
+	for _, g := range p.Groups() {
+		sizes = append(sizes, len(g))
+	}
+	if !slices.Equal(sizes, []int{2, 1, 1}) {
+		t.Fatalf("group sizes %v", sizes)
 	}
 }
