@@ -169,12 +169,14 @@ Goal: filepigeon runs all the time and you review its plans in a browser.
 
 Goal: you do not need a terminal to use filepigeon on the Mac.
 
-- [ ] Wails v3 menubar app: count of pending reviews, pause, open the web UI.
-- [ ] Notifications ("Organized 12 files") with an Undo button.
-- [ ] The daemon runs inside the `.app` as a login item, so macOS asks for
+- [x] Wails v3 menubar app: count of pending reviews, pause, open the web UI.
+- [ ] Notifications ("Organized 12 files") with an Undo button. The code is
+      done, but macOS has refused permission in every test launch so far,
+      signed or not.
+- [x] The daemon runs inside the `.app` as a login item, so macOS asks for
       folder access once, for one identity.
 - [ ] Drag files onto the menubar icon to organize them. Finder Quick Action.
-- [ ] Ad-hoc signing is enough. No notarization or auto-update.
+- [x] Ad-hoc signing is enough. No notarization or auto-update.
 - [ ] Linux: tray icon and a systemd user unit.
 
 ## M4: smarter

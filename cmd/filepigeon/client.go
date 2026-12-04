@@ -26,6 +26,11 @@ func (a *app) daemonInfoPath() string {
 
 var errLocked = errors.New("locked")
 
+type lockedError struct{ msg string }
+
+func (e lockedError) Error() string        { return e.msg }
+func (e lockedError) Is(target error) bool { return target == errLocked }
+
 // lockDaemon makes sure that one daemon at most runs on a state database. The
 // kernel drops the lock when the process ends, so a crash leaves no stale lock.
 func (a *app) lockDaemon() (func(), error) {
@@ -39,7 +44,7 @@ func (a *app) lockDaemon() (func(), error) {
 		if info, err := a.readDaemonInfo(); err == nil {
 			where += fmt.Sprintf(" (PID %d, %s)", info.PID, info.Addr)
 		}
-		return nil, fmt.Errorf("%s already runs on %s; stop it first", where, a.statePath)
+		return nil, lockedError{fmt.Sprintf("%s already runs on %s; stop it first", where, a.statePath)}
 	}
 	return unlock, err
 }

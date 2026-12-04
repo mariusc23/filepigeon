@@ -21,7 +21,7 @@ three share one Go core and one binary.
 ## Layout
 
 ```
-cmd/filepigeon/     the binary: plan, apply, undo, watch, serve, review, pause, status
+cmd/filepigeon/     the binary: plan, apply, undo, watch, serve, review, pause, status, app
 internal/core/      file signals, rules, templates, planner, apply/undo, safe moves
 internal/config/    YAML config, rule compiler, built-in rules
 internal/extract/   text extraction per file type (plain text, PDF, OOXML)
@@ -33,7 +33,7 @@ internal/server/    HTTP API, token auth, event stream
 web/src/            the web UI source: TSX views, CSS modules, tokens.css
 web/vendor/preact/  Preact runtime and types, copied from the npm package
 web/dist/           the bundle that the binary embeds, committed
-desktop/            Wails v3 shell (not created yet)
+desktop/            app bundle: Info.plist, icons, build script
 ```
 
 ## Core flow
@@ -186,6 +186,42 @@ The CLI and the daemon share the SQLite state:
   unreliable prompts.
 - **Linux:** the same binary runs as a systemd user service. The desktop app
   connects to it.
+
+### Desktop app
+
+`filepigeon app` puts filepigeon in the menu bar. The code is in
+`cmd/filepigeon/desktop.go` behind the `desktop` build tag, so the CLI and
+server builds have no Wails and no cgo. `mise run app:build` builds
+`dist/filepigeon.app` with the tag. The binary in the bundle is the full CLI.
+When Finder starts it without arguments, it runs `app`.
+
+- **One instance.** Wails stops a second launch and shows the window of the
+  first one. The daemon starts only after that check.
+- **Daemon.** The app runs the same daemon as `serve`, on `127.0.0.1:7777`,
+  or on a free loopback port when 7777 is in use. When a `serve` or `watch`
+  already holds the lock for the same state database, the app uses that
+  daemon. When that daemon stops, the app starts its own. After a failure
+  that is not the lock, such as an invalid config, it tries again after 10
+  seconds. Quit waits up to 5 seconds for the daemon to stop.
+- **Through the API.** The menu reads `/api/status` and follows
+  `/api/events` with the bearer token, also for its own daemon, so both
+  cases use one path. The label next to the icon is the number of queued
+  files, and is empty when nothing waits.
+- **Window.** "Open filepigeon" loads the web UI from the daemon at
+  `#token=…&to=<route>`. The page exchanges the token for the session cookie
+  and removes it from the URL, as with `filepigeon open`. Close hides the
+  window.
+- **Notifications.** A `run` event with applied files sends "Organized N
+  files" with an Undo action, which undoes that plan. When macOS does not
+  give permission, the app logs "notifications are off" and continues.
+- **Signature.** `app:build` signs ad hoc, or with the identity in
+  `FILEPIGEON_SIGN`.
+- **Login item.** "Open at login" uses `SMAppService` through Wails.
+- **Log.** The app writes its log to `app.log` next to the state database,
+  because an app that Finder starts has no terminal.
+
+Each ad hoc build has a new signature, so macOS can ask again for access to
+protected folders such as Desktop and Documents after a rebuild.
 
 ## Web UI build
 

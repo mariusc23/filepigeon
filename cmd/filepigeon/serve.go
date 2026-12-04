@@ -220,10 +220,14 @@ func (a *app) runDaemon(ctx context.Context, addr string, dirs []string, ff *fol
 	}
 	hub := &server.Hub{}
 	o.files = &sync.Mutex{}
-	o.onRun = func(folder string, applied, queued int, err error) {
-		data := map[string]any{"folder": folder, "applied": applied, "queued": queued}
-		if err != nil {
-			data["error"] = err.Error()
+	o.onRun = func(r runResult) {
+		data := map[string]any{"folder": r.Folder, "applied": r.Applied, "queued": r.Queued}
+		if r.Applied > 0 {
+			data["plan_id"] = r.PlanID
+			data["files"] = r.Files
+		}
+		if r.Err != nil {
+			data["error"] = r.Err.Error()
 		}
 		hub.Publish(server.Event{Type: "run", Data: data})
 	}
@@ -257,6 +261,9 @@ func (a *app) runDaemon(ctx context.Context, addr string, dirs []string, ff *fol
 		},
 	}
 	ln, err := net.Listen("tcp", addr)
+	if err != nil && o.anyPort {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}

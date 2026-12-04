@@ -34,6 +34,10 @@ func main() {
 	}
 }
 
+// extraCommands holds the commands of optional build tags, such as the
+// desktop app.
+var extraCommands []func(*app) *cobra.Command
+
 type app struct {
 	configPath string
 	statePath  string
@@ -65,6 +69,9 @@ func newRootCmd() *cobra.Command {
 		newOpenCmd(a),
 		newServeCmd(a),
 	)
+	for _, cmd := range extraCommands {
+		root.AddCommand(cmd(a))
+	}
 	completeFlag(root, "config", completeExt("yaml", "yml"))
 	completeFlag(root, "state", completeExt("db"))
 	for _, cmd := range root.Commands() {

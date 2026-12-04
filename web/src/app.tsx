@@ -105,10 +105,11 @@ function App() {
       debounce = setTimeout(reload, 400);
     };
     (async () => {
-      const token = new URLSearchParams(location.hash.slice(1)).get("token");
+      const params = new URLSearchParams(location.hash.slice(1));
+      const token = params.get("token");
       if (token) {
-        history.replaceState(null, "", location.pathname + "#review");
-        setRoute(["review", ""]);
+        history.replaceState(null, "", location.pathname + "#" + (params.get("to") ?? "review"));
+        setRoute(route());
         try {
           await api("/api/session", { method: "POST", headers: { Authorization: `Bearer ${token}` } });
         } catch (err) {

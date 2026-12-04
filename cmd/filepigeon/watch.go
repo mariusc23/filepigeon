@@ -34,7 +34,18 @@ type daemonOptions struct {
 	webAccess string
 	out       io.Writer
 	files     *sync.Mutex
-	onRun     func(folder string, applied, queued int, err error)
+	onRun     func(r runResult)
+	// anyPort lets the daemon listen on a free port when addr is in use.
+	anyPort bool
+}
+
+type runResult struct {
+	Folder  string
+	PlanID  string
+	Applied int
+	Files   int
+	Queued  int
+	Err     error
 }
 
 func (o *daemonOptions) register(cmd *cobra.Command) {
@@ -146,7 +157,9 @@ func runFolder(ctx context.Context, t target, opts core.ScanOptions, auto bool, 
 	}
 	runErr = errors.Join(runErr, store.RecordRun(path, applied, runErr))
 	if o.onRun != nil {
-		o.onRun(path, applied, queued, runErr)
+		done := now
+		done.Actions = now.Actions[:applied]
+		o.onRun(runResult{Folder: path, PlanID: now.ID, Applied: applied, Files: len(done.Groups()), Queued: queued, Err: runErr})
 	}
 	return retry, runErr
 }
