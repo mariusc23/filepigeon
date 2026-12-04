@@ -1,6 +1,7 @@
 name: receipts
 description: Asks the model which PDFs and images are receipts, invoices or statements. It names them by date, vendor and type and files them by year. The folder gets a provider, so the model also sorts other files into category folders.
 version: 1
+tags: [documents, finance, downloads]
 params:
   - name: dest
     description: The folder for finance files.

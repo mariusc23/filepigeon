@@ -1,6 +1,7 @@
 name: screenshots
 description: Files screenshots by year and month. It watches the folder where this computer saves screenshots.
 version: 1
+tags: [photos, screenshots]
 params:
   - name: dest
     description: The folder that gets the year folders.

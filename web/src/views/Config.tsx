@@ -11,7 +11,6 @@ import { useStore } from "../store";
 import { tokens } from "../yaml";
 import s from "./config.module.css";
 import { ReferencePanel, Suggestions, useReference } from "./ConfigReference";
-import { RecipesPanel } from "./Recipes";
 
 const saveKey = navigator.userAgent.includes("Mac") ? "⌘S" : "Ctrl+S";
 
@@ -348,7 +347,9 @@ export function Config({ arg }: { arg: string }) {
         <ReferencePanel refDoc={refDoc} focus={focus} editable={configure} />
       </div>
       <Preview draft={draft} />
-      <RecipesPanel />
+      <p class={`lede ${s.recipes}`}>
+        Start from a tested recipe instead of writing rules from nothing. <a href="#recipes">Browse the recipes</a>
+      </p>
     </>
   );
 }

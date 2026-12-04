@@ -2,9 +2,8 @@ import { useEffect, useState } from "preact/hooks";
 import { api, type ConfigFile, type Detected, type EditResult, type Providers } from "../api";
 import { Empty, PageHeader } from "../components";
 import { useApp, useCan, useTilde } from "../context";
+import { serverName } from "../format";
 import s from "./models.module.css";
-
-const serverNames: Record<string, string> = { lmstudio: "LM Studio", ollama: "Ollama" };
 
 export function Models() {
   const { status, configTick, reload, toast, fail } = useApp();
@@ -90,7 +89,7 @@ export function Models() {
             const inConfig = configured.some((p) => p.url === d.URL);
             return (
               <li key={d.Name} class={s.row}>
-                <span class={s.name}>{serverNames[d.Name] ?? d.Name}</span>
+                <span class={s.name}>{serverName(d.Name)}</span>
                 <span class={s.detail}>
                   {d.Found ? (
                     <>

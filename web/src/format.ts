@@ -55,3 +55,11 @@ export function where(path: string, folder: string, dest: string, home: string):
   if (path.startsWith(dest + "/")) return `${base(dest)}/${path.slice(dest.length + 1)}`;
   return tilde(path, home);
 }
+
+const serverNames: Record<string, string> = {
+  lmstudio: "LM Studio",
+  ollama: "Ollama",
+  apple: "Apple on-device model",
+};
+
+export const serverName = (name: string) => serverNames[name] ?? name;

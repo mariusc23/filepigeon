@@ -32,6 +32,7 @@ type IndexEntry struct {
 	Description string   `json:"description"`
 	Version     int      `json:"version"`
 	Platforms   []string `json:"platforms,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
 	NeedsModel  bool     `json:"needs_model,omitempty"`
 	// Path is the recipe file, relative to the index.
 	Path   string `json:"path"`
@@ -52,7 +53,7 @@ func BuildIndex(fsys fs.FS) (Index, error) {
 		}
 		idx.Recipes = append(idx.Recipes, IndexEntry{
 			Name: r.Name, Description: r.Description, Version: r.Version, Platforms: r.Platforms,
-			NeedsModel: r.NeedsModel, Path: path.Join(r.Name, File), SHA256: r.Sum,
+			Tags: r.Tags, NeedsModel: r.NeedsModel, Path: path.Join(r.Name, File), SHA256: r.Sum,
 		})
 	}
 	return idx, nil

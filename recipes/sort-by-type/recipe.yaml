@@ -1,6 +1,7 @@
 name: sort-by-type
 description: Sorts the Downloads folder into folders by file type, such as Documents, Images and Archives.
 version: 1
+tags: [downloads, starter]
 categories:
   Archives: zip and other compressed files
   Audio: music, podcasts and recordings

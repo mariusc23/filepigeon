@@ -1,6 +1,7 @@
 name: installers
 description: Moves installers and disk images into an Installers folder. On Linux, AppImages go to ~/Applications, where launchers look for them.
 version: 1
+tags: [cleanup, downloads, apps]
 folder:
   path: "{downloads}"
   rules: [appimages, installers]

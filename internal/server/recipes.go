@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -13,6 +15,11 @@ import (
 
 type RecipeInfo struct {
 	recipe.Recipe
+	// The web UI reads these as lists, and the omitempty tags of
+	// recipe.Recipe drop an empty list.
+	Platforms config.StringList `json:"platforms"`
+	Tags      config.StringList `json:"tags"`
+	Params    []recipe.Param    `json:"params"`
 	// FolderDir is the recipe's folder on this computer.
 	FolderDir string `json:"folder_dir"`
 	// Here is true when the recipe is for this computer.
@@ -28,8 +35,7 @@ func (s *Server) listRecipes(w http.ResponseWriter, _ *http.Request) {
 	}
 	out := make([]RecipeInfo, len(rs))
 	for i, r := range rs {
-		r.Platforms, r.Params = nonNil(r.Platforms), nonNil(r.Params)
-		out[i] = RecipeInfo{Recipe: r, FolderDir: config.ExpandPath(r.Folder.Path), Here: r.OnThisOS(), YAML: string(r.YAML())}
+		out[i] = RecipeInfo{Recipe: r, Platforms: nonNil(r.Platforms), Tags: nonNil(r.Tags), Params: nonNil(r.Params), FolderDir: config.ExpandPath(r.Folder.Path), Here: r.OnThisOS(), YAML: string(r.YAML())}
 	}
 	writeJSON(w, out)
 }
@@ -42,6 +48,10 @@ type RecipeAddRequest struct {
 	Params   map[string]string `json:"params"`
 	Folder   string            `json:"folder"`
 	Provider string            `json:"provider"`
+	// Detected names a model server on this computer, such as ollama, for
+	// the config to get as a provider. The server finds its URL and model
+	// itself, so a request cannot point the config at another host.
+	Detected string `json:"detected"`
 }
 
 type RecipeAddResult struct {
@@ -53,6 +63,8 @@ type RecipeAddResult struct {
 	Folder  string   `json:"folder"`
 	New     bool     `json:"new"`
 	Changed bool     `json:"changed"`
+	// NewProvider is the provider that the recipe added to the config.
+	NewProvider string `json:"new_provider,omitempty"`
 }
 
 // addRecipe returns the config with the recipe in it and saves nothing, so
@@ -83,12 +95,24 @@ func (s *Server) addRecipe(w http.ResponseWriter, r *http.Request) {
 	if folder != "" {
 		folder = config.ExpandPath(folder)
 	}
-	out, d, err := recipe.Add(data, rec, recipe.AddOptions{Params: req.Params, Folder: folder, Provider: req.Provider})
+	opts := recipe.AddOptions{Params: req.Params, Folder: folder, Provider: req.Provider}
+	if req.Detected != "" {
+		np, err := s.detected(r.Context(), req.Detected)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		opts.NewProvider = np
+	}
+	out, d, err := recipe.Add(data, rec, opts)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
 	}
 	res := RecipeAddResult{YAML: string(out), Section: string(d.YAML()), Rules: []string{}, Changed: string(out) != string(data)}
+	if np := opts.NewProvider; np != nil && addsProvider(data, out, np.Name) {
+		res.NewProvider = np.Name
+	}
 	for _, rule := range d.Rules {
 		res.Rules = append(res.Rules, rule.Name)
 	}
@@ -96,4 +120,29 @@ func (s *Server) addRecipe(w http.ResponseWriter, r *http.Request) {
 		res.Folder, res.New = config.ExpandPath(d.Folders[0].Path), d.Folders[0].New
 	}
 	writeJSON(w, res)
+}
+
+func (s *Server) detected(ctx context.Context, name string) (*recipe.NamedProvider, error) {
+	if s.Detect != nil {
+		for _, srv := range s.Detect(ctx) {
+			if srv.Name == name && srv.Found {
+				return &recipe.NamedProvider{Name: srv.Name, Provider: config.Provider{URL: srv.URL, Model: srv.Model}}, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("%s is not running on this computer, or it has no chat model", name)
+}
+
+func addsProvider(before, after []byte, name string) bool {
+	old, err := config.Parse("", before)
+	if err != nil {
+		return false
+	}
+	next, err := config.Parse("", after)
+	if err != nil {
+		return false
+	}
+	_, had := old.Providers[name]
+	_, has := next.Providers[name]
+	return !had && has
 }

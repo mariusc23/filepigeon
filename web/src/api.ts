@@ -148,6 +148,7 @@ export interface RecipeInfo {
   version: number;
   author?: string;
   platforms: string[];
+  tags: string[];
   params: RecipeParam[];
   folder: { path: string; dest?: string; rules: string[] };
   source: string;
@@ -165,6 +166,7 @@ export interface RecipeAddResult {
   folder: string;
   new: boolean;
   changed: boolean;
+  new_provider?: string;
 }
 
 export interface SuggestPreview {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -144,6 +146,11 @@ change to the recipe never changes what runs.`,
 does not have yet starts in review mode. A rule with the name of a different
 rule in the config gets a free name, such as screenshots-2.
 
+A recipe that needs the model uses the provider of its folder, or --provider.
+When the config has no provider, or --provider names lmstudio, ollama or
+apple and the config does not have it, the model server that runs on this
+computer goes into the config as a provider.
+
 The config is checked before it is saved, and the old file stays as
 config.yaml.bak. A running serve, watch or app loads the new config.`,
 		Args:              cobra.ExactArgs(1),
@@ -174,8 +181,15 @@ config.yaml.bak. A running serve, watch or app loads the new config.`,
 					return err
 				}
 			}
-			out, d, err := recipe.Add(data, r, recipe.AddOptions{Params: params, Folder: folder, Provider: provider})
+			opts := recipe.AddOptions{Params: params, Folder: folder, Provider: provider}
+			if r.NeedsModel {
+				opts.Provider, opts.NewProvider = localProvider(cmd.Context(), data, provider)
+			}
+			out, d, err := recipe.Add(data, r, opts)
 			if err != nil {
+				if r.NeedsModel && opts.NewProvider == nil && strings.Contains(err.Error(), "add a provider") {
+					err = fmt.Errorf("%w, or start LM Studio, Ollama or the filepigeon app and run this again", err)
+				}
 				return err
 			}
 			if dryRun {
@@ -189,12 +203,15 @@ config.yaml.bak. A running serve, watch or app loads the new config.`,
 			if _, err := config.Save(path, out, config.Version(data)); err != nil {
 				return err
 			}
+			if np := opts.NewProvider; np != nil && bytes.Contains(out, []byte(np.URL)) && !bytes.Contains(data, []byte(np.URL)) {
+				fmt.Fprintf(cmd.OutOrStdout(), "Added provider %s: model %s at %s.\n", np.Name, np.Model, np.URL)
+			}
 			return printAdded(cmd.OutOrStdout(), r, d, path)
 		},
 	}
 	add.Flags().StringArrayVar(&sets, "set", nil, "set a recipe parameter, as name=value")
 	add.Flags().StringVar(&folder, "folder", "", "put the rules on this folder instead of the recipe's folder")
-	add.Flags().StringVar(&provider, "provider", "", "the provider for a recipe that needs the model")
+	add.Flags().StringVar(&provider, "provider", "", "the provider for a recipe that needs the model: a provider of the config, or lmstudio, ollama or apple")
 	add.Flags().BoolVar(&dryRun, "dry-run", false, "print what would go into the config and save nothing")
 	_ = add.RegisterFlagCompletionFunc("folder", completeDirs)
 
@@ -342,4 +359,35 @@ func printAdded(w io.Writer, r recipe.Recipe, d config.Draft, path string) error
 	fmt.Fprintf(w, "Added recipe %s to %s: %s%s.\n", r.Name, tildePath(path), what, where)
 	fmt.Fprintln(w, "Preview it with `filepigeon plan`. The old config is in config.yaml.bak.")
 	return nil
+}
+
+// localProvider finds a model server on this computer for a recipe that
+// needs the model. It looks when the config has no provider, or when name is
+// a known local server, such as ollama, that the config does not have yet.
+// Otherwise it returns name as it is.
+func localProvider(ctx context.Context, data []byte, name string) (string, *recipe.NamedProvider) {
+	cfg, err := config.Parse("", data)
+	if err != nil {
+		return name, nil
+	}
+	if _, ok := cfg.Providers[name]; ok {
+		return name, nil
+	}
+	servers := config.LocalServers
+	switch {
+	case name != "":
+		i := slices.IndexFunc(servers, func(s config.Server) bool { return s.Name == name })
+		if i < 0 {
+			return name, nil
+		}
+		servers = servers[i : i+1]
+	case len(cfg.Providers) > 0:
+		return name, nil
+	}
+	for _, s := range config.Detect(ctx, servers) {
+		if s.Found {
+			return "", &recipe.NamedProvider{Name: s.Name, Provider: config.Provider{URL: s.URL, Model: s.Model}}
+		}
+	}
+	return name, nil
 }

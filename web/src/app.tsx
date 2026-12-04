@@ -14,6 +14,7 @@ import { Activity, History } from "./views/History";
 import { Config } from "./views/Config";
 import { Folders } from "./views/Folders";
 import { Models } from "./views/Models";
+import { Recipes } from "./views/Recipes";
 import { Review } from "./views/Review";
 
 interface ViewDef {
@@ -27,6 +28,7 @@ const views: Record<string, ViewDef> = {
   folders: { title: "Folders", icon: "folder", view: Folders },
   history: { title: "History", icon: "history", view: History },
   activity: { title: "Activity", icon: "activity", view: Activity },
+  recipes: { title: "Recipes", icon: "recipes", view: Recipes },
   models: { title: "Models", icon: "models", view: Models },
   config: { title: "Config", icon: "config", view: Config },
 };
@@ -205,6 +207,7 @@ function App() {
           {nav("history")}
           {nav("activity")}
           <div class={s.spacer} />
+          {nav("recipes")}
           {nav("models")}
           {nav("config")}
           <div class={s.foot}>
@@ -227,7 +230,7 @@ function App() {
           </div>
         </nav>
         <main class={s.main} ref={main} tabIndex={-1} aria-live="polite">
-          <div class={s.content}>{signedOut ? <SignedOutView /> : <View arg={arg} />}</div>
+          <div class={name === "config" ? `${s.content} ${s.full}` : s.content}>{signedOut ? <SignedOutView /> : <View arg={arg} />}</div>
         </main>
       </div>
       {note && (

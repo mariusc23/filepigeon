@@ -1,6 +1,7 @@
 name: desktop-archive
 description: Moves what has sat on the Desktop for a month into Archive, by month. A file counts from the day it came to the Desktop.
 version: 1
+tags: [cleanup, desktop]
 params:
   - name: after
     description: How long a file stays on the Desktop.

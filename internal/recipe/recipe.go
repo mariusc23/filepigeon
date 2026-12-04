@@ -39,6 +39,7 @@ type Recipe struct {
 	Version     int               `yaml:"version" json:"version"`
 	Author      string            `yaml:"author" json:"author,omitempty"`
 	Platforms   config.StringList `yaml:"platforms" json:"platforms,omitempty"`
+	Tags        config.StringList `yaml:"tags" json:"tags,omitempty"`
 	Params      []Param           `yaml:"params" json:"params,omitempty"`
 	Categories  config.Categories `yaml:"categories" json:"categories,omitempty"`
 	Rules       map[string]Rule   `yaml:"rules" json:"-"`
@@ -75,6 +76,9 @@ type Folder struct {
 	Rename string   `yaml:"rename" json:"rename,omitempty"`
 	Rules  []string `yaml:"rules" json:"rules"`
 }
+
+// maxTags keeps tags useful as filters in a long list of recipes.
+const maxTags = 6
 
 var (
 	nameRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -175,6 +179,14 @@ func (r *Recipe) check() error {
 			return fmt.Errorf("%s: unknown platform %q; use %s", where, p, strings.Join(config.OSNames, ", "))
 		}
 	}
+	if len(r.Tags) > maxTags {
+		return fmt.Errorf("%s: %d tags; use %d or fewer", where, len(r.Tags), maxTags)
+	}
+	for _, tag := range r.Tags {
+		if !nameRe.MatchString(tag) {
+			return fmt.Errorf("%s: tag %q: use lowercase letters, digits and '-'", where, tag)
+		}
+	}
 	for _, p := range r.Params {
 		if !nameRe.MatchString(p.Name) || p.Description == "" {
 			return fmt.Errorf("%s: parameter %q needs a lowercase name and a description", where, p.Name)
@@ -265,6 +277,15 @@ type AddOptions struct {
 	// Provider is the provider of a new folder, for a recipe that needs the
 	// model. Without it, Add uses the only provider of the config.
 	Provider string
+	// NewProvider goes into the config when the folder needs a provider and
+	// Provider is empty, such as a model server found on this computer. A
+	// provider with its name in the config already is used as it is.
+	NewProvider *NamedProvider
+}
+
+type NamedProvider struct {
+	Name string
+	config.Provider
 }
 
 // Add writes the recipe into data and returns the new text and the draft as
@@ -320,6 +341,14 @@ func Add(data []byte, r Recipe, opts AddOptions) ([]byte, config.Draft, error) {
 	}
 	if resolved.NeedsModel && (!configured || existing.Provider == "") {
 		folder.Provider = opts.Provider
+		if np := opts.NewProvider; folder.Provider == "" && np != nil {
+			if _, ok := cfg.Providers[np.Name]; !ok {
+				if data, err = config.AddProvider(data, np.Name, np.Provider); err != nil {
+					return nil, config.Draft{}, err
+				}
+			}
+			folder.Provider = np.Name
+		}
 		if folder.Provider == "" && len(cfg.Providers) == 1 {
 			for name := range cfg.Providers {
 				folder.Provider = name

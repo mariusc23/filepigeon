@@ -130,3 +130,4 @@
 .number, .literal { color: var(--syntax-number); }
 .comment { color: var(--syntax-comment); font-style: italic; }
 .punct { color: var(--syntax-punct); }
+.recipes { margin-top: 2rem; }

@@ -1,6 +1,7 @@
 name: photos-by-date
 description: Files photos and videos in the Pictures folder by the year and month they were taken.
 version: 1
+tags: [photos, video]
 folder:
   path: "{pictures}"
   rules: [photos-by-date]

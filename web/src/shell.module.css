@@ -106,6 +106,7 @@
   margin: 0 auto;
   padding: 1.75rem 2rem 6rem;
 }
+.full { max-width: none; }
 
 .toast {
   position: fixed;
