@@ -1,0 +1,5 @@
+files:
+  - { name: IMG_0412.HEIC, type: image/heic, taken: 2025-08-17, expect: 2025/2025-08/IMG_0412.HEIC }
+  - { name: VID_0413.mp4, taken: 2025-08-18, expect: 2025/2025-08/VID_0413.mp4 }
+  - { name: drawing.png, expect: keep }
+  - { name: Screenshot 2026-01-02 at 09.00.00.png, screenshot: true, taken: 2026-01-02, expect: keep }

@@ -133,7 +133,7 @@ func (a *app) suggest(ctx context.Context, in suggestInput, store *state.Store) 
 	req := suggest.Request{ConfigPath: path, Config: in.yaml, Prompt: in.prompt, Display: tildePath}
 	var folder config.Folder
 	if in.folder != "" {
-		if req.Folder, err = filepath.Abs(config.ExpandHome(in.folder)); err != nil {
+		if req.Folder, err = filepath.Abs(config.ExpandPath(in.folder)); err != nil {
 			return server.SuggestResult{}, err
 		}
 		if info, err := os.Stat(req.Folder); err != nil || !info.IsDir() {
@@ -173,7 +173,7 @@ func (a *app) suggest(ctx context.Context, in suggestInput, store *state.Store) 
 		YAML:     string(res.YAML),
 	}
 	for _, f := range res.Draft.Folders {
-		abs := config.ExpandHome(f.Path)
+		abs := config.ExpandPath(f.Path)
 		pv := server.SuggestPreview{Folder: abs}
 		if cf, ok := res.Config.Folder(abs); ok {
 			pv.Dest = cf.Dest

@@ -1,0 +1,6 @@
+files:
+  - { name: report.pdf, expect: Documents/report.pdf }
+  - { name: photo.jpg, expect: Images/photo.jpg }
+  - { name: backup.zip, expect: Archives/backup.zip }
+  - { name: setup.msi, expect: Installers/setup.msi }
+  - { name: mystery.xyz, expect: keep }

@@ -1,0 +1,13 @@
+name: media-library
+description: Moves downloaded music into the Music folder and videos into the Videos folder (Movies on macOS).
+version: 1
+folder:
+  path: "{downloads}"
+  rules: [music, videos]
+rules:
+  music:
+    match: { type: audio }
+    action: { move: "{music}" }
+  videos:
+    match: { type: video }
+    action: { move: "{videos}" }

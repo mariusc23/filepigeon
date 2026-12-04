@@ -120,6 +120,7 @@ export function ReferencePanel({ refDoc, focus, editable }: PanelProps) {
   const placeholders = refDoc.placeholders.filter(
     (p) => !q || p.name.includes(q) || p.doc.toLowerCase().includes(q) || "placeholders".includes(q),
   );
+  const places = refDoc.places.filter((p) => !q || p.name.includes(q) || "places".includes(q));
   const current = flatten(refDoc.fields).find((e) => e.path === focus);
 
   return (
@@ -187,7 +188,28 @@ export function ReferencePanel({ refDoc, focus, editable }: PanelProps) {
             <p class={s.facts}>Any other name works too: the model fills it.</p>
           </section>
         )}
-        {entries.length === 0 && placeholders.length === 0 && <p class={s.hint}>Nothing matches “{query}”.</p>}
+        {places.length > 0 && (
+          <section class={`${s.entry} ${s.top}`} style={{ "--depth": 0 }}>
+            <div class={s.line}>
+              <code class={s.key}>places</code>
+            </div>
+            <p class={s.doc}>
+              A path can start with a place, so that one config works on each computer:{" "}
+              <code>{'path: "{downloads}/Invoices"'}</code>. Put quotes around it. On this computer:
+            </p>
+            <dl class={s.placeholders}>
+              {places.map((p) => (
+                <div key={p.name}>
+                  <dt>
+                    <code class={s.field}>{`{${p.name}}`}</code>
+                  </dt>
+                  <dd>{p.dir}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        {entries.length === 0 && placeholders.length === 0 && places.length === 0 && <p class={s.hint}>Nothing matches “{query}”.</p>}
       </div>
     </aside>
   );

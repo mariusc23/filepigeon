@@ -29,7 +29,7 @@ folder and goes to review. When serve, watch or the app runs, it does the work.`
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var paths []string
 			for _, arg := range args {
-				abs, err := filepath.Abs(config.ExpandHome(arg))
+				abs, err := filepath.Abs(config.ExpandPath(arg))
 				if err != nil {
 					return err
 				}

@@ -23,8 +23,11 @@ type Field struct {
 	Values   []string `json:"values,omitempty"`
 	Ref      string   `json:"ref,omitempty"`
 	Template bool     `json:"template,omitempty"`
-	Default  string   `json:"default,omitempty"`
-	Example  string   `json:"example,omitempty"`
+	// Place is true for a path that can start with a place such as
+	// {downloads}.
+	Place   bool   `json:"place,omitempty"`
+	Default string `json:"default,omitempty"`
+	Example string `json:"example,omitempty"`
 	// Fields are the keys of an object, of each map entry, or of each list
 	// item.
 	Fields []Field `json:"fields,omitempty"`
@@ -37,9 +40,16 @@ type Placeholder struct {
 	Model bool `json:"model,omitempty"`
 }
 
+// PlaceDir is a place and its folder on this computer.
+type PlaceDir struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
 type ReferenceDoc struct {
 	Fields            []Field       `json:"fields"`
 	Placeholders      []Placeholder `json:"placeholders"`
+	Places            []PlaceDir    `json:"places"`
 	DateTokens        []string      `json:"date_tokens"`
 	DefaultCategories []string      `json:"default_categories"`
 }
@@ -58,6 +68,7 @@ type doc struct {
 	values   []string
 	ref      string
 	template bool
+	place    bool
 	def      string
 	example  string
 }
@@ -120,8 +131,9 @@ var docs = map[string]doc{
 		text: "The folders that filepigeon watches. Each item is one folder.",
 	},
 	"folders.path": {
-		text:    "The folder to watch. It must be absolute or start with ~/.",
-		example: "~/Downloads",
+		text:    "The folder to watch. It is absolute, or starts with ~/ or a place. Put quotes around a path that starts with a place.",
+		place:   true,
+		example: `"{downloads}"`,
 	},
 	"folders.mode": {
 		text:   "review: serve queues the actions for review. auto: it applies them.",
@@ -129,8 +141,9 @@ var docs = map[string]doc{
 		def:    ModeReview,
 	},
 	"folders.dest": {
-		text: "Relative move folders and category folders go inside this folder. It must be absolute or start with ~/.",
-		def:  "the folder path",
+		text:  "Relative move folders and category folders go inside this folder. It is absolute, or starts with ~/ or a place.",
+		place: true,
+		def:   "the folder path",
 	},
 	"folders.provider": {
 		text: "The provider that categorizes and names files in this folder. Without one, only rules that do not need the model apply.",
@@ -172,6 +185,11 @@ var docs = map[string]doc{
 		text:    "Run on a schedule instead of on change. Use cron syntax or @every with a duration.",
 		example: `"@every 1h"`,
 	},
+	"folders.os": {
+		text:    "Use the folder only on these systems. On other systems filepigeon leaves it out, so one config can list folders that exist on one computer only.",
+		values:  OSNames,
+		example: "[darwin]",
+	},
 	"rules": {
 		text:  "Rules by name. A rule matches when all of its conditions match. Within one condition, any value can match.",
 		entry: "rule name",
@@ -185,7 +203,7 @@ var docs = map[string]doc{
 		example: "[pdf, docx]",
 	},
 	"rules.match.type": {
-		text:    "Content types: a short name, a MIME type such as image/png, or a MIME prefix such as video/*.",
+		text:    "Content types: a short name, a MIME type such as image/png, or a MIME prefix such as video/*. installer matches the installers of every system: dmg, pkg, deb, rpm, AppImage, Flatpak, Snap, exe, msi and more.",
 		values:  sortedKeys(typeAliases),
 		example: "[image, video]",
 	},
@@ -219,13 +237,19 @@ var docs = map[string]doc{
 	"rules.match.screenshot": {
 		text: "true matches files that a screenshot tool made (macOS flag, name or PNG comment). false matches all other files.",
 	},
+	"rules.match.os": {
+		text:    "Match only on these systems. Use it for a rule that has a meaning on one system only.",
+		values:  OSNames,
+		example: "[linux]",
+	},
 	"rules.action": {
 		text:   "What to do with a matching file: trash, or a mapping with move, rename, category or tag.",
 		values: []string{"trash"},
 	},
 	"rules.action.move": {
-		text:     "The folder template to move the file to. A relative folder is inside the folder's dest.",
+		text:     "The folder template to move the file to. A relative folder is inside the folder's dest. It can start with ~/ or a place: \"{documents}/Finance\".",
 		template: true,
+		place:    true,
 		example:  `"Screenshots/{created:yyyy-mm}"`,
 	},
 	"rules.action.rename": {
@@ -278,7 +302,13 @@ func Reference() ReferenceDoc {
 	for _, n := range sortedKeys(llm.FieldHints) {
 		ph = append(ph, Placeholder{Name: n, Doc: llm.FieldHints[n], Model: true})
 	}
-	return ReferenceDoc{Fields: fields, Placeholders: ph, DateTokens: core.DateTokens(), DefaultCategories: names(core.DefaultCategories)}
+	var places []PlaceDir
+	for _, n := range Places {
+		if dir, ok := Place(n); ok {
+			places = append(places, PlaceDir{Name: n, Dir: dir})
+		}
+	}
+	return ReferenceDoc{Fields: fields, Placeholders: ph, Places: places, DateTokens: core.DateTokens(), DefaultCategories: names(core.DefaultCategories)}
 }
 
 // describe walks the YAML fields of t. It returns the dotted paths that have
@@ -301,7 +331,7 @@ func describe(t reflect.Type, prefix string) ([]Field, []string) {
 		}
 		f := Field{
 			Key: key, Doc: d.text, Entry: d.entry, Values: d.values, Ref: d.ref,
-			Template: d.template, Default: d.def, Example: d.example,
+			Template: d.template, Place: d.place, Default: d.def, Example: d.example,
 		}
 		var sub reflect.Type
 		f.Kind, sub = kind(sf.Type)

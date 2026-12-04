@@ -1,0 +1,11 @@
+name: photos-by-date
+description: Files photos and videos in the Pictures folder by the year and month they were taken.
+version: 1
+folder:
+  path: "{pictures}"
+  rules: [photos-by-date]
+rules:
+  photos-by-date:
+    why: Photos and videos that are not screenshots, by the date in the file.
+    match: { type: [image, video], screenshot: false }
+    action: { move: "{taken:yyyy}/{taken:yyyy-mm}" }

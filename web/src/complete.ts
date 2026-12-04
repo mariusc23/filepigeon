@@ -28,7 +28,7 @@ export const kindLabel: Record<ConfigField["kind"], string> = {
   compare: "comparison",
 };
 
-type Node = Pick<ConfigField, "kind" | "doc" | "values" | "ref" | "template" | "fields">;
+type Node = Pick<ConfigField, "kind" | "doc" | "values" | "ref" | "template" | "place" | "fields">;
 
 export function resolve(ref: ConfigReference, path: string[]): Node | null {
   let node: Node = { kind: "object", doc: "", fields: ref.fields };
@@ -104,6 +104,8 @@ function valueItems(ref: ConfigReference, text: string, node: Node): Suggestion[
   for (const v of node.values ?? []) add(v, node.ref === "rules" ? "built-in rule" : "value");
   if (node.ref) for (const n of refNames(ref, text, node.ref)) add(n, node.ref.replace(/s$/, ""));
   if (node.kind === "bool") for (const v of ["true", "false"]) add(v, "value");
+  if (node.place)
+    for (const p of ref.places) out.push({ label: `"{${p.name}}"`, insert: `"{${p.name}}"`, detail: p.dir, doc: node.doc });
   return out;
 }
 
@@ -115,14 +117,20 @@ export function complete(ref: ConfigReference, text: string, caret: number): Com
   const exact = focusPath(ref, resolve(ref, onKey) ? onKey : c.path);
 
   if (c.template) {
-    if (!node?.template) return { from: caret, to: caret, items: [], focus: exact };
+    if (!node?.template && !node?.place) return { from: caret, to: caret, items: [], focus: exact };
     const close = /^[}:]/.test(text.slice(c.to)) ? "" : "}";
-    const items = ref.placeholders.map((p) => ({
-      label: p.name,
-      insert: p.name + close,
-      detail: p.model ? "model field" : "placeholder",
-      doc: p.doc,
-    }));
+    const places = node.place
+      ? ref.places.map((p) => ({ label: p.name, insert: p.name + close, detail: p.dir, doc: `The ${p.name} folder.` }))
+      : [];
+    const fields = node.template
+      ? ref.placeholders.map((p) => ({
+          label: p.name,
+          insert: p.name + close,
+          detail: p.model ? "model field" : "placeholder",
+          doc: p.doc,
+        }))
+      : [];
+    const items = [...places, ...fields];
     return { from: c.template.from, to: c.to, items: rank(items, c.template.partial), focus: exact };
   }
   if (!node || c.inert) return { from: caret, to: caret, items: [], focus: exact };

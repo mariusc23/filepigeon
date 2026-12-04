@@ -50,7 +50,7 @@ func TestMergeIntoStarterConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, cfg, got := mustMergeValid(t, string(starter), invoiceDraft(dir), MergeOptions{})
-	for _, keep := range []string{"# The LLM may only answer", "#   match: { source: chase.com, type: pdf }", "  # - path: ~/Downloads"} {
+	for _, keep := range []string{"# The LLM may only answer", "#   match: { source: chase.com, type: pdf }", "  # - path: \"{downloads}\""} {
 		if !strings.Contains(out, keep) {
 			t.Errorf("lost %q:\n%s", keep, out)
 		}
@@ -199,5 +199,17 @@ func TestFlowScalarRoundTrip(t *testing.T) {
 		if r.Action.Move != s || len(r.Match.Name) != 1 || r.Match.Name[0] != s {
 			t.Fatalf("%q came back as %+v\n%s", s, r, d.YAML())
 		}
+	}
+}
+
+func TestMergeAddRulesKeepsTheRulesOfTheFolder(t *testing.T) {
+	dir := t.TempDir()
+	base := "folders:\n  - path: " + dir + "\n    rules: [invoices, extensions]\nrules:\n  invoices:\n    match: { ext: pdf }\n    action: trash\n"
+	d := invoiceDraft(dir)
+	d.Folders[0].Rules = []string{"invoices"}
+	d.Folders[0].AddRules = true
+	out, cfg, _ := mustMergeValid(t, base, d, MergeOptions{})
+	if want := []string{"invoices", "invoices-2", "extensions"}; !slices.Equal(cfg.Folders[0].Rules, want) {
+		t.Fatalf("folder rules = %v, want %v\n%s", cfg.Folders[0].Rules, want, out)
 	}
 }

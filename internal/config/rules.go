@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +30,8 @@ type Match struct {
 	Added    string     `yaml:"added"`
 	// Screenshot is a pointer, so that screenshot: false can exclude
 	// screenshots while a missing key matches every file.
-	Screenshot *bool `yaml:"screenshot"`
+	Screenshot *bool      `yaml:"screenshot"`
+	OS         StringList `yaml:"os"`
 }
 
 type RuleAction struct {
@@ -93,10 +95,41 @@ var typeAliases = map[string][]string{
 	"archive":   {"application/zip", "application/x-7z-compressed", "application/gzip", "application/x-tar", "application/x-rar-compressed", "application/x-bzip2", "application/x-xz", "application/zstd"},
 	"audio":     {"audio/"},
 	"image":     {"image/"},
-	"installer": {"application/vnd.debian.binary-package", "application/x-rpm", "application/x-xar"},
+	"installer": {"application/vnd.debian.binary-package", "application/x-rpm", "application/x-xar", "application/x-ms-installer", "application/vnd.microsoft.portable-executable", "application/x-apple-diskimage"},
 	"pdf":       {"application/pdf"},
 	"text":      {"text/"},
 	"video":     {"video/"},
+}
+
+// typeExts adds extensions to a type alias, for files whose content does not
+// show the type: a disk image has its mark at the end, and an AppImage is a
+// plain ELF program.
+var typeExts = map[string][]string{
+	"installer": {".apk", ".appimage", ".appx", ".deb", ".dmg", ".exe", ".flatpakref", ".mpkg", ".msi", ".msix", ".pkg", ".rpm", ".snap"},
+}
+
+// OSNames are the values of an os condition. macos is another name for
+// darwin.
+var OSNames = []string{"darwin", "macos", "linux", "windows"}
+
+// onThisOS reports whether the os condition includes this computer. An empty
+// condition includes every computer.
+func onThisOS(names StringList) (bool, error) {
+	if len(names) == 0 {
+		return true, nil
+	}
+	on := false
+	for _, n := range names {
+		n = strings.ToLower(n)
+		if !slices.Contains(OSNames, n) {
+			return false, fmt.Errorf("unknown os %q; use %s", n, strings.Join(OSNames, ", "))
+		}
+		if n == "macos" {
+			n = "darwin"
+		}
+		on = on || n == runtime.GOOS
+	}
+	return on, nil
 }
 
 func (r Rule) Compile(name string) (core.Rule, error) {
@@ -115,6 +148,7 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 	}
 	if len(m.Type) > 0 {
 		var prefixes, exact []string
+		exts := map[string]bool{}
 		for _, t := range m.Type {
 			t = strings.ToLower(t)
 			switch {
@@ -134,9 +168,15 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 						exact = append(exact, a)
 					}
 				}
+				for _, e := range typeExts[t] {
+					exts[e] = true
+				}
 			}
 		}
 		preds = append(preds, func(f core.File) bool {
+			if exts[f.Ext()] {
+				return true
+			}
 			mime, _, _ := strings.Cut(f.Type, ";")
 			for _, p := range prefixes {
 				if strings.HasPrefix(mime, p) {
@@ -223,6 +263,13 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 	if len(preds) == 0 && len(m.Category) == 0 {
 		return fail("match is empty; a rule must match on at least one condition")
 	}
+	on, err := onThisOS(m.OS)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if !on {
+		preds = append(preds, func(core.File) bool { return false })
+	}
 
 	a := r.Action
 	out := core.Rule{
@@ -255,8 +302,10 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 			return fail("tag %q must not be empty or contain a comma or a line break", t)
 		}
 	}
-	var err error
-	if out.Dir, err = core.ParseTemplate(a.Move); err != nil {
+	if name := badPlace(a.Move); isPlace(name) {
+		return fail("move: unknown place {%s}", name)
+	}
+	if out.Dir, err = core.ParseTemplate(ExpandPath(a.Move)); err != nil {
 		return fail("move: %v", err)
 	}
 	if out.Rename, err = core.ParseTemplate(a.Rename); err != nil {
@@ -348,7 +397,7 @@ var extensionCategories = map[string][]string{
 	"Code":         {".go", ".js", ".py", ".rs", ".sh", ".ts"},
 	"Documents":    {".doc", ".docx", ".epub", ".md", ".pages", ".pdf", ".rtf", ".txt"},
 	"Images":       {".gif", ".heic", ".jpeg", ".jpg", ".png", ".svg", ".webp"},
-	"Installers":   {".appimage", ".deb", ".dmg", ".pkg", ".rpm"},
+	"Installers":   typeExts["installer"],
 	"Spreadsheets": {".csv", ".numbers", ".xls", ".xlsx"},
 	"Video":        {".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm"},
 }

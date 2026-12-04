@@ -62,6 +62,7 @@ func newRootCmd() *cobra.Command {
 		newRunCmd(a),
 		newOrganizeCmd(a),
 		newSuggestCmd(a),
+		newRecipeCmd(a),
 		newExplainCmd(a),
 		newConfigCmd(a),
 		newReviewCmd(a),
@@ -142,7 +143,7 @@ func (ff *folderFlags) register(cmd *cobra.Command) {
 
 func (ff *folderFlags) override(f config.Folder) (config.Folder, error) {
 	if ff.fs.Changed("dest") {
-		dest, err := filepath.Abs(config.ExpandHome(ff.dest))
+		dest, err := filepath.Abs(config.ExpandPath(ff.dest))
 		if err != nil {
 			return f, err
 		}

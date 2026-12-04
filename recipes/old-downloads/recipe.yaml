@@ -1,0 +1,15 @@
+name: old-downloads
+description: Moves files that have sat in Downloads for two months into an Old folder, by month, so that Downloads holds only recent files.
+version: 1
+params:
+  - name: after
+    description: How long a file stays in Downloads.
+    default: 60d
+folder:
+  path: "{downloads}"
+  rules: [old-downloads]
+rules:
+  old-downloads:
+    why: The file came into Downloads more than ${after} ago.
+    match: { added: ">${after}" }
+    action: { move: "Old/{created:yyyy-mm}" }

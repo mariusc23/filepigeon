@@ -1,0 +1,15 @@
+name: sort-by-type
+description: Sorts the Downloads folder into folders by file type, such as Documents, Images and Archives.
+version: 1
+categories:
+  Archives: zip and other compressed files
+  Audio: music, podcasts and recordings
+  Code: source code and scripts
+  Documents: letters, notes, manuals and other text documents
+  Images: photos, screenshots and graphics
+  Installers: apps and installer packages
+  Spreadsheets: tables and spreadsheets
+  Video: movies and screen recordings
+folder:
+  path: "{downloads}"
+  rules: [extensions]

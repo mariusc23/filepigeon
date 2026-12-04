@@ -34,10 +34,13 @@ categories:
   Spreadsheets: tables and spreadsheets
   Video: movies and screen recordings
 
+# Paths can start with a place, such as "{downloads}" or "{documents}", so that one config
+# works on macOS, Linux and Windows. Put quotes around them.
+# Recipes add tested rules: `filepigeon recipe list`, then `filepigeon recipe add <name>`.
 {{if .Downloads -}}
 folders:
-  - path: ~/Downloads
-    dest: ~/Downloads              # category folders go inside Downloads
+  - path: "{downloads}"
+    dest: "{downloads}"            # category folders go inside Downloads
     mode: review                   # review: `serve` queues actions for `filepigeon review`. auto: it applies them.
 {{- if .Default}}
     provider: {{.Default}}
@@ -49,8 +52,8 @@ folders:
     settle: 5s                     # skip files changed more recently than this
 
   # Copy mode leaves the originals and skips content it copied before:
-  # - path: /Volumes/CARD
-  #   dest: ~/Pictures/Library
+  # - path: "{volumes}/CARD"
+  #   dest: "{pictures}/Library"
   #   copy: true
   #   recursive: true              # include subfolders such as DCIM/100CANON
   #   schedule: "@every 1h"        # run on a schedule instead of on change; cron syntax works too
@@ -59,11 +62,11 @@ folders:
   # Archive what has sat on the Desktop for a month. "added" is the date the file came
   # into the folder (Finder's Date Added on macOS), so an old file you drop there today
   # stays.
-  # - path: ~/Desktop
+  # - path: "{desktop}"
   #   rules: [stale]
 {{- else -}}
 folders: []
-  # - path: ~/Downloads
+  # - path: "{downloads}"
   #   mode: review
   #   rules: [installers, screenshots, extensions]
 {{- end}}
@@ -91,16 +94,16 @@ rules:
     action: { move: "Screenshots/{created:yyyy-mm}" }
   # photos:
   #   match: { type: [image, video] }
-  #   action: { move: "~/Pictures/{taken:yyyy}/{taken:yyyy-mm}" }
+  #   action: { move: "{pictures}/{taken:yyyy}/{taken:yyyy-mm}" }
   # bank:
   #   match: { source: chase.com, type: pdf }
   #   action: { move: "Finance/Bank/{created:yyyy}", rename: "{date} Chase {doc_type}" }
   # stale:
   #   match: { added: ">30d" }
-  #   action: { move: "~/Documents/Desktop archive/{created:yyyy-mm}" }
+  #   action: { move: "{documents}/Desktop archive/{created:yyyy-mm}" }
   # finance:
   #   match: { category: Finance, type: pdf }
-  #   action: { move: "~/Documents/Finance/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }
+  #   action: { move: "{documents}/Finance/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }
 
 # What the web UI may change. full: everything. review: the queue, undo, run and pause,
 # but not this file. read: nothing. `filepigeon serve --web-access` overrides it.

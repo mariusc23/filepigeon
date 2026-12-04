@@ -1,0 +1,17 @@
+name: receipts
+description: Asks the model which PDFs and images are receipts, invoices or statements. It names them by date, vendor and type and files them by year. The folder gets a provider, so the model also sorts other files into category folders.
+version: 1
+params:
+  - name: dest
+    description: The folder for finance files.
+    default: "{documents}/Finance"
+categories:
+  Finance: receipts, invoices, bank and card statements, tax forms
+folder:
+  path: "{downloads}"
+  rules: [receipts]
+rules:
+  receipts:
+    why: The model reads the file and says it is about money.
+    match: { type: [pdf, image], screenshot: false, category: Finance }
+    action: { move: "${dest}/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }

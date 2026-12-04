@@ -38,6 +38,10 @@ type DraftFolder struct {
 	Provider string
 	Rename   string
 	Rules    []string
+	// AddRules adds Rules to the rules of the folder instead of replacing
+	// them. They go before the first built-in rule, because the first rule
+	// that matches decides, and a built-in rule matches by type alone.
+	AddRules bool
 	// New is true when the config has no folder with this path. Merge sets
 	// it.
 	New bool
@@ -91,6 +95,9 @@ func Merge(data []byte, d Draft, opts MergeOptions) ([]byte, Draft, error) {
 		if i < 0 {
 			out, err = appendFolder(out, f)
 		} else {
+			if f.AddRules {
+				f.Rules = addRules(cfg.Folders[i].Rules, f.Rules)
+			}
 			out, err = changeFolder(out, i, f)
 		}
 		if err != nil {
@@ -150,8 +157,22 @@ func folderItem(f DraftFolder, isNew bool) []string {
 	return item
 }
 
+func addRules(have, add []string) []string {
+	at := slices.IndexFunc(have, func(r string) bool { return slices.Contains(BuiltinRuleNames, r) })
+	if at < 0 {
+		at = len(have)
+	}
+	var fresh []string
+	for _, r := range add {
+		if !slices.Contains(have, r) && !slices.Contains(fresh, r) {
+			fresh = append(fresh, r)
+		}
+	}
+	return slices.Concat(have[:at], fresh, have[at:])
+}
+
 func samePath(a, b string) bool {
-	return filepath.Clean(ExpandHome(a)) == filepath.Clean(ExpandHome(b))
+	return filepath.Clean(ExpandPath(a)) == filepath.Clean(ExpandPath(b))
 }
 
 // settleRules checks the names of the draft rules, drops the rules that the
@@ -346,6 +367,10 @@ func changeFolder(data []byte, i int, f DraftFolder) ([]byte, error) {
 	return replaceIn(out, []any{"folders", i}, "rules", entry)
 }
 
+// RuleLines writes a rule as the lines of a config entry, with why in a
+// comment above it.
+func RuleLines(name, why string, r Rule) []string { return ruleEntry(name, why, r) }
+
 func ruleEntry(name, why string, r Rule) []string {
 	var lines []string
 	if why = oneLine(why); why != "" {
@@ -359,7 +384,7 @@ func matchFlow(m Match) string {
 	for _, l := range []struct {
 		key  string
 		vals StringList
-	}{{"ext", m.Ext}, {"type", m.Type}, {"name", m.Name}, {"source", m.Source}, {"category", m.Category}} {
+	}{{"ext", m.Ext}, {"type", m.Type}, {"name", m.Name}, {"source", m.Source}, {"category", m.Category}, {"os", m.OS}} {
 		if len(l.vals) > 0 {
 			parts = append(parts, l.key+": "+flowList(l.vals))
 		}

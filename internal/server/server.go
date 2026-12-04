@@ -84,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/preview", s.preview)
 	api.HandleFunc("POST /api/organize", s.organize)
 	api.HandleFunc("POST /api/suggest", s.suggest)
+	api.HandleFunc("GET /api/recipes", s.listRecipes)
+	api.HandleFunc("POST /api/recipes/add", s.addRecipe)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {

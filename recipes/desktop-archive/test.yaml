@@ -1,0 +1,3 @@
+files:
+  - { name: notes.txt, added: 2026-01-05, expect: Archive/2026-01/notes.txt }
+  - { name: today.txt, added: 1d, expect: keep }

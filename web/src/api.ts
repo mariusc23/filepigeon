@@ -100,6 +100,7 @@ export interface ConfigField {
   values?: string[];
   ref?: FieldRef;
   template?: boolean;
+  place?: boolean;
   default?: string;
   example?: string;
   fields?: ConfigField[];
@@ -111,9 +112,15 @@ export interface Placeholder {
   model?: boolean;
 }
 
+export interface PlaceDir {
+  name: string;
+  dir: string;
+}
+
 export interface ConfigReference {
   fields: ConfigField[];
   placeholders: Placeholder[];
+  places: PlaceDir[];
   date_tokens: string[];
   default_categories: string[];
 }
@@ -127,6 +134,37 @@ export interface PreviewResult {
   groups: Action[][];
   skipped: string[];
   problems: { path: string; error: string }[];
+}
+
+export interface RecipeParam {
+  name: string;
+  description: string;
+  default: string;
+}
+
+export interface RecipeInfo {
+  name: string;
+  description: string;
+  version: number;
+  author?: string;
+  platforms: string[];
+  params: RecipeParam[];
+  folder: { path: string; dest?: string; rules: string[] };
+  source: string;
+  sum: string;
+  needs_model: boolean;
+  folder_dir: string;
+  here: boolean;
+  yaml: string;
+}
+
+export interface RecipeAddResult {
+  yaml: string;
+  section: string;
+  rules: string[];
+  folder: string;
+  new: boolean;
+  changed: boolean;
 }
 
 export interface SuggestPreview {

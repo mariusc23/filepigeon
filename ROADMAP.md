@@ -219,35 +219,38 @@ Goal: you do not need a terminal to use filepigeon on the Mac.
 Goal: you start from tested recipes instead of a blank config, and one config
 works on the Mac and on Linux.
 
-- [ ] **Folder placeholders:** `{downloads}`, `{desktop}`, `{documents}`,
+- [x] **Folder placeholders:** `{downloads}`, `{desktop}`, `{documents}`,
       `{pictures}`, `{screenshots}` and `{volumes}` in any path. macOS uses
       `~/…` and `/Volumes`. Linux reads XDG `user-dirs.dirs`, so localized
       folders work, and uses `/media/$USER` or `/run/media/$USER`. Design for
       Windows Known Folders, but test only macOS and Linux.
-- [ ] **Matchers for each OS:** `type: installer` and `screenshot: true` know
+- [x] **Matchers for each OS:** `type: installer` and `screenshot: true` know
       the names and extensions of each platform (`.dmg`/`.pkg`;
       `.deb`/`.rpm`/`.AppImage`; GNOME and KDE screenshot names). An
       `os: [darwin, linux]` condition on a rule or folder covers the rest.
-- [ ] **Recipe format:** one YAML file with metadata (`name`, `description`,
+- [x] **Recipe format:** one YAML file with metadata (`name`, `description`,
       `platforms`, `version`, `author`), named rules, the categories they
       use, an optional folder suggestion, and parameters with defaults.
-- [ ] **Copy in, never link:** `filepigeon recipe add <name>` writes the rules
+- [x] **Copy in, never link:** `filepigeon recipe add <name>` writes the rules
       into the config with a comment that names the recipe, its version and
       commit. Config load never uses the network, and a remote change never
       changes what runs. `recipe update` shows a diff to accept. A folder
       added from a recipe starts in `mode: review`.
-- [ ] **Starter set:** about 8 recipes in `recipes/`, embedded in the binary.
-      `config init` and the Config screen build from them.
-- [ ] **Recipe tests:** each recipe has fixtures (file names and metadata)
+- [x] **Starter set:** 8 recipes in `recipes/`, embedded in the binary. The
+      Config screen lists them; `config init` writes places and points to
+      `filepigeon recipe list`.
+- [x] **Recipe tests:** each recipe has fixtures (file names and metadata)
       and the plan that they must give. `filepigeon recipe test <dir>` checks
       them.
 - [ ] **Community repo:** one folder for each recipe, with a README and
       fixtures. CI runs `recipe test` on macOS and Linux and builds
-      `index.json` with checksums. A pull request is the review.
-      `recipe search|show|add` read the index and check the checksum.
-- [ ] **Gallery:** the Config screen lists built-in and community recipes for
-      this platform, and shows the preview on the real folder before it saves.
-- [ ] **Model drafts:** the model that drafts a config from a folder gets
+      `index.json` with checksums. A pull request is the review. The client
+      side is done: `recipe index`, and `recipe list|show|add --from <index
+      URL>` check the checksum. The repository and its CI do not exist yet.
+- [x] **Gallery:** the Config screen lists the built-in recipes for this
+      platform and puts one into the editor, where the preview shows it before
+      it saves. Community recipes join it when the repository exists.
+- [x] **Model drafts:** the model that drafts a config from a folder gets
       recipes as examples.
 
 ## Not planned while the tool is personal

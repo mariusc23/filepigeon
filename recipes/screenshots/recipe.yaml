@@ -1,0 +1,16 @@
+name: screenshots
+description: Files screenshots by year and month. It watches the folder where this computer saves screenshots.
+version: 1
+params:
+  - name: dest
+    description: The folder that gets the year folders.
+    default: "{pictures}/Screenshots"
+folder:
+  path: "{screenshots}"
+  dest: ${dest}
+  rules: [screenshots]
+rules:
+  screenshots:
+    why: A screenshot tool made the image.
+    match: { screenshot: true }
+    action: { move: "{created:yyyy}/{created:yyyy-mm}" }

@@ -1,0 +1,4 @@
+files:
+  - { name: track.mp3, expect: "{music}/track.mp3" }
+  - { name: talk.mp4, expect: "{videos}/talk.mp4" }
+  - { name: cover.jpg, expect: keep }

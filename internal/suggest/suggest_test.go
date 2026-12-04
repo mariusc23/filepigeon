@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mariusc23/filepigeon/internal/config"
 	"github.com/mariusc23/filepigeon/internal/core"
 	"github.com/mariusc23/filepigeon/internal/extract"
 )
@@ -246,5 +247,14 @@ func TestSurveyWithoutContent(t *testing.T) {
 	}
 	if text := s.Text(func(p string) string { return p }); strings.Contains(text, "Meeting notes") {
 		t.Fatalf("metadata only, but content in:\n%s", text)
+	}
+}
+
+func TestPromptShowsTheRecipesAsExamples(t *testing.T) {
+	text := prompt(Request{}, &config.Config{})
+	for _, want := range []string{"<examples>", "installers:", "match: { type: [installer] }", `move: "{music}"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("prompt has no %q:\n%s", want, text)
+		}
 	}
 }

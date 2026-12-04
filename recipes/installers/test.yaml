@@ -1,0 +1,7 @@
+files:
+  - { name: Firefox 140.0.dmg, expect: Installers/Firefox 140.0.dmg, rule: installers }
+  - { name: zoom_amd64.deb, expect: Installers/zoom_amd64.deb }
+  - { name: VSCodeUserSetup-x64.exe, expect: Installers/VSCodeUserSetup-x64.exe }
+  - { name: Obsidian-1.9.AppImage, os: [linux], expect: "{home}/Applications/Obsidian-1.9.AppImage", rule: appimages }
+  - { name: Obsidian-1.9.AppImage, os: [darwin, windows], expect: Installers/Obsidian-1.9.AppImage, rule: installers }
+  - { name: notes.txt, expect: keep }

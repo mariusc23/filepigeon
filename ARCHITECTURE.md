@@ -21,9 +21,10 @@ three share one Go core and one binary.
 ## Layout
 
 ```
-cmd/filepigeon/     the binary: plan, apply, undo, watch, serve, review, pause, status, suggest, app
+cmd/filepigeon/     the binary: plan, apply, undo, watch, serve, review, pause, status, suggest, recipe, app
 internal/core/      file signals, rules, templates, planner, apply/undo, safe moves
-internal/config/    YAML config, rule compiler, built-in rules
+internal/config/    YAML config, rule compiler, built-in rules, places
+internal/recipe/    recipe files, copy into a config, fixtures, index and download
 internal/extract/   text extraction per file type (plain text, PDF, OOXML)
 internal/llm/       model over an OpenAI-compatible API, answer cache
 internal/suggest/   folder survey and model-written config drafts
@@ -36,6 +37,7 @@ web/vendor/preact/  Preact runtime and types, copied from the npm package
 web/dist/           the bundle that the binary embeds, committed
 desktop/            app bundle: Info.plist, icons, build script
 desktop/fm/         filepigeon-fm: Swift helper that serves Apple's on-device model
+recipes/            the built-in recipes, one folder each, embedded in the binary
 ```
 
 ## Core flow
@@ -267,9 +269,77 @@ never move a file.
   text, so a draft starts from unsaved changes. "Put in the config editor"
   replaces the editor's text with the merged config, if that text did not
   change in the meantime; the user saves it as usual.
+- **Examples.** The prompt shows the rules of the built-in recipes as
+  examples, and tells the model to use places in paths.
 - **Model.** The draft goes through the `suggest.Chat` interface, so any
   provider that answers JSON with a schema can write it. The CLI and the
   daemon use the OpenAI-compatible client, with a 5-minute timeout.
+
+### Places and platforms
+
+One config works on each computer of the user:
+
+- **Places.** A folder `path`, `dest`, or the start of a `move` folder can be
+  a place: `{home}`, `{desktop}`, `{documents}`, `{downloads}`, `{music}`,
+  `{pictures}`, `{videos}`, `{screenshots}`, `{volumes}`
+  (`internal/config/places*.go`). macOS uses the folders in the home folder,
+  `Movies` for videos, the `com.apple.screencapture` location for
+  screenshots, and `/Volumes`. Linux reads `user-dirs.dirs`, so localized
+  folders work, and uses `/run/media/$USER` or `/media/$USER`. Windows asks
+  for the Known Folders and has no `{volumes}`. `config.ExpandPath` replaces
+  `~` and a leading place; every path from the config and the command line
+  goes through it.
+- **YAML.** A plain value that starts with `{` is a flow mapping in YAML.
+  `Parse` turns `path: {downloads}` back into the place, and a syntax error
+  near `{downloads}/Invoices` gets a hint to quote the value.
+- **Fields and places.** In a `move` template, only a leading name that is a
+  place is a place: `{category}/Archive` stays a template field.
+- **os.** `os: [darwin, linux, windows]` (or `macos`) on a rule makes it match
+  only there. On a folder, `Parse` leaves the folder out on other systems,
+  so a config can list `/Volumes/CARD` for the Mac only.
+- **Installers.** `type: installer` matches by MIME type and by extension,
+  because a disk image has its mark at the end and an AppImage is a plain
+  ELF program. The built-in `extensions` rule uses the same list.
+
+### Recipes
+
+A recipe (`recipes/<name>/recipe.yaml`) has a name, a description, a
+version, optional platforms and parameters, the categories and rules it
+needs, and the folder that uses the rules. `test.yaml` next to it lists
+fixture files and what must happen to each.
+
+- **Copy in.** `recipe.Add` substitutes the parameters (`${dest}`) into the
+  string values, then builds a `config.Draft` and writes it with
+  `config.Merge`. A comment above each rule names the recipe and its
+  version, and for a downloaded recipe the URL and the start of its SHA-256.
+  The config never refers to a recipe, so config load never uses the network
+  and a change to a recipe never changes what runs. The merged config must
+  pass `Validate`.
+- **Folder rules.** The draft folder has `AddRules`: the recipe's rules join
+  the folder's list before the first built-in rule (`extensions` matches by
+  type alone, and the first match decides). A rule with the name of a
+  different rule gets a free name; an equal rule is dropped, so adding a
+  recipe twice changes nothing. A new folder starts in review mode.
+- **Model.** A recipe needs the model when a rule matches on a category or a
+  template uses a model field. Then the folder gets `--provider`, or the only
+  provider of the config, or `Add` fails with the choices.
+- **Fixtures.** `recipe.Run` adds the recipe to an empty config with a
+  temporary folder and plans each fixture file with `core.Planner.Decide`,
+  without reading it. The fixture gives the type, dates (absolute, or an age
+  such as `40d`, because age conditions use the current time), the screenshot
+  flag, the date taken and the model's answer. `go test ./internal/recipe`
+  runs the fixtures of every built-in recipe, and `filepigeon recipe test
+  <dir>` runs any recipe folder.
+- **Repository.** `filepigeon recipe index <dir>` writes `index.json`: name,
+  description, version, platforms, path and SHA-256 of each recipe. `--from
+  <index URL>` downloads the index, then the file (1 MB at most), and
+  rejects a file whose checksum differs. `--from <dir>` reads a folder.
+- **Web UI.** `GET /api/recipes` lists the built-in recipes with the folder on
+  this computer. `POST /api/recipes/add` returns the editor's text with the
+  recipe in it and saves nothing; it needs full web access, as config writes
+  do. The Config screen lists the recipes below the editor, and "Put in the
+  editor" replaces the text if it did not change in the meantime.
+- **Starter config.** `config init` writes places and points to the recipes.
 
 ### Desktop app
 

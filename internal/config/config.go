@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -69,6 +70,9 @@ type Folder struct {
 	Recursive    bool     `yaml:"recursive"`
 	Settle       Duration `yaml:"settle"`
 	Schedule     string   `yaml:"schedule"`
+	// OS limits the folder to some systems. Parse leaves out a folder that
+	// is for other systems.
+	OS StringList `yaml:"os"`
 }
 
 type Categories []core.Category
@@ -114,18 +118,30 @@ func Parse(path string, data []byte) (*Config, error) {
 	cfg := &Config{Path: path}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w%s", path, err, placeHint(data))
 	}
 	if len(doc.Content) == 0 {
 		return cfg, nil
 	}
+	fixFlowPlaces(&doc)
 	if err := doc.Content[0].Load(cfg, yaml.WithKnownFields()); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	var here []Folder
+	for _, f := range cfg.Folders {
+		on, err := onThisOS(f.OS)
+		if err != nil {
+			return nil, fmt.Errorf("%s: folder %s: %w", path, f.Path, err)
+		}
+		if on {
+			here = append(here, f)
+		}
+	}
+	cfg.Folders = here
 	for i := range cfg.Folders {
 		f := &cfg.Folders[i]
-		f.Path = ExpandHome(f.Path)
-		f.Dest = ExpandHome(f.Dest)
+		f.Path = ExpandPath(f.Path)
+		f.Dest = ExpandPath(f.Dest)
 		if f.Dest == "" {
 			f.Dest = f.Path
 		}
@@ -134,15 +150,6 @@ func Parse(path string, data []byte) (*Config, error) {
 		}
 	}
 	return cfg, nil
-}
-
-func ExpandHome(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, p[1:])
-		}
-	}
-	return p
 }
 
 func (c *Config) CategoryList() []core.Category {
@@ -201,8 +208,10 @@ func (c *Config) Validate() error {
 		case f.Path == "":
 			fail("folder %d: path is required", i+1)
 			continue
+		case cmp.Or(badPlace(f.Path), badPlace(f.Dest)) != "":
+			fail("%s: unknown place {%s}; use one of %s", where, cmp.Or(badPlace(f.Path), badPlace(f.Dest)), strings.Join(Places, ", "))
 		case !filepath.IsAbs(f.Path) || !filepath.IsAbs(f.Dest):
-			fail("%s: path and dest must be absolute or start with ~/", where)
+			fail("%s: path and dest must be absolute, or start with ~/ or a place such as {downloads}", where)
 		case seen[filepath.Clean(f.Path)]:
 			fail("%s: listed twice", where)
 		}

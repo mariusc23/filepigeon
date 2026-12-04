@@ -1,0 +1,15 @@
+name: desktop-archive
+description: Moves what has sat on the Desktop for a month into Archive, by month. A file counts from the day it came to the Desktop.
+version: 1
+params:
+  - name: after
+    description: How long a file stays on the Desktop.
+    default: 30d
+folder:
+  path: "{desktop}"
+  rules: [stale-desktop]
+rules:
+  stale-desktop:
+    why: The file came to the Desktop more than ${after} ago.
+    match: { added: ">${after}" }
+    action: { move: "Archive/{created:yyyy-mm}" }

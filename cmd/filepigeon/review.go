@@ -91,7 +91,7 @@ func newDecideCmd(a *app, verb, short string) *cobra.Command {
 func selectItems(store *state.Store, ids []string, all bool, folder string) ([]state.QueueItem, error) {
 	if all {
 		if folder != "" {
-			abs, err := filepath.Abs(config.ExpandHome(folder))
+			abs, err := filepath.Abs(config.ExpandPath(folder))
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +219,7 @@ func newPauseCmd(a *app, pause bool) *cobra.Command {
 				if len(args) > 0 {
 					paths = nil
 					for _, dir := range args {
-						abs, err := filepath.Abs(config.ExpandHome(dir))
+						abs, err := filepath.Abs(config.ExpandPath(dir))
 						if err != nil {
 							return err
 						}
@@ -255,7 +255,7 @@ func newPauseCmd(a *app, pause bool) *cobra.Command {
 				return err
 			}
 			for _, dir := range args {
-				abs, err := filepath.Abs(config.ExpandHome(dir))
+				abs, err := filepath.Abs(config.ExpandPath(dir))
 				if err != nil {
 					return err
 				}

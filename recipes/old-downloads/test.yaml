@@ -1,0 +1,3 @@
+files:
+  - { name: old.pdf, added: 2025-11-02, expect: Old/2025-11/old.pdf }
+  - { name: new.pdf, added: 3d, expect: keep }

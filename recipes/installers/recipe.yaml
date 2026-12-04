@@ -1,0 +1,15 @@
+name: installers
+description: Moves installers and disk images into an Installers folder. On Linux, AppImages go to ~/Applications, where launchers look for them.
+version: 1
+folder:
+  path: "{downloads}"
+  rules: [appimages, installers]
+rules:
+  appimages:
+    why: An AppImage is the app itself, so it goes where launchers find it.
+    match: { ext: appimage, os: [linux] }
+    action: { move: "{home}/Applications" }
+  installers:
+    why: dmg, pkg, deb, rpm, AppImage, Flatpak, Snap, exe, msi and other installers.
+    match: { type: installer }
+    action: { move: Installers }

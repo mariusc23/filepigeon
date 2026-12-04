@@ -259,7 +259,7 @@ func runRemote(cmd *cobra.Command, c *client, args []string) error {
 	if len(args) > 0 {
 		paths = nil
 		for _, dir := range args {
-			abs, err := filepath.Abs(config.ExpandHome(dir))
+			abs, err := filepath.Abs(config.ExpandPath(dir))
 			if err != nil {
 				return err
 			}

@@ -1,0 +1,12 @@
+files:
+  - name: download (3).pdf
+    category: Finance
+    fields: { date: 2026-02-14, vendor: Acme Hosting, doc_type: Invoice }
+    expect: "{documents}/Finance/2026/2026-02-14 Acme Hosting Invoice.pdf"
+    rule: receipts
+  - name: IMG_2041.jpg
+    category: Finance
+    fields: { date: 2025-12-30, vendor: Corner Cafe, doc_type: Receipt }
+    expect: "{documents}/Finance/2025/2025-12-30 Corner Cafe Receipt.jpg"
+  - { name: lease.pdf, category: Documents, expect: Documents/lease.pdf }
+  - { name: Screenshot 2026-01-02 at 09.00.00.png, screenshot: true, category: Images, expect: Images/Screenshot 2026-01-02 at 09.00.00.png }

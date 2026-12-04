@@ -160,7 +160,7 @@ func build(raw []byte, req Request, base *config.Config) (Result, error) {
 }
 
 func samePath(a, b string) bool {
-	return strings.TrimSuffix(config.ExpandHome(a), "/") == strings.TrimSuffix(config.ExpandHome(b), "/")
+	return strings.TrimSuffix(config.ExpandPath(a), "/") == strings.TrimSuffix(config.ExpandPath(b), "/")
 }
 
 func toDraft(a answer) (config.Draft, error) {
@@ -244,7 +244,7 @@ func fillProvider(d *config.Draft, base *config.Config, provider string) {
 		return len(base.Rules[name].Match.Category) > 0
 	}
 	for i, f := range d.Folders {
-		if _, configured := base.Folder(config.ExpandHome(f.Path)); configured || f.Provider != "" {
+		if _, configured := base.Folder(config.ExpandPath(f.Path)); configured || f.Provider != "" {
 			continue
 		}
 		if f.Rename != "" || slices.ContainsFunc(f.Rules, needsModel) {
