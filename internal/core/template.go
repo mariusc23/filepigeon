@@ -91,7 +91,18 @@ func builtinValues(f File, category string, now time.Time) Values {
 	}
 }
 
-var dateTokens = strings.NewReplacer("yyyy", "2006", "yy", "06", "mm", "01", "dd", "02")
+// The longer token comes first, because the replacer tries them in order.
+var dateLayout = []string{"yyyy", "2006", "yy", "06", "mm", "01", "dd", "02"}
+
+var dateTokens = strings.NewReplacer(dateLayout...)
+
+func DateTokens() []string {
+	var out []string
+	for i := 0; i < len(dateLayout); i += 2 {
+		out = append(out, dateLayout[i])
+	}
+	return out
+}
 
 func (t Template) Render(v Values) (string, bool) {
 	var b strings.Builder

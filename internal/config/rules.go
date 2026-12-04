@@ -40,6 +40,13 @@ type RuleAction struct {
 	Tag      StringList
 }
 
+type actionFields struct {
+	Move     string     `yaml:"move"`
+	Rename   string     `yaml:"rename"`
+	Category string     `yaml:"category"`
+	Tag      StringList `yaml:"tag"`
+}
+
 func (a *RuleAction) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
 		if node.Value != "trash" {
@@ -48,12 +55,7 @@ func (a *RuleAction) UnmarshalYAML(node *yaml.Node) error {
 		a.Trash = true
 		return nil
 	}
-	var m struct {
-		Move     string     `yaml:"move"`
-		Rename   string     `yaml:"rename"`
-		Category string     `yaml:"category"`
-		Tag      StringList `yaml:"tag"`
-	}
+	var m actionFields
 	if err := node.Load(&m, yaml.WithKnownFields()); err != nil {
 		return err
 	}
@@ -303,16 +305,23 @@ func splitNumber(s string) (float64, string, error) {
 	return n, strings.ToLower(strings.TrimSpace(s[i:])), nil
 }
 
+var durationUnits = map[string]time.Duration{
+	"s": time.Second, "m": time.Minute, "h": time.Hour,
+	"d": 24 * time.Hour, "w": 7 * 24 * time.Hour,
+}
+
+var sizeUnits = map[string]float64{
+	"": 1, "b": 1,
+	"kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12,
+	"kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40,
+}
+
 func parseDuration(s string) (time.Duration, error) {
 	n, unit, err := splitNumber(s)
 	if err != nil {
 		return 0, err
 	}
-	units := map[string]time.Duration{
-		"s": time.Second, "m": time.Minute, "h": time.Hour,
-		"d": 24 * time.Hour, "w": 7 * 24 * time.Hour,
-	}
-	u, ok := units[unit]
+	u, ok := durationUnits[unit]
 	if !ok {
 		return 0, fmt.Errorf("duration %q: use s, m, h, d or w", s)
 	}
@@ -324,12 +333,7 @@ func parseSize(s string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	units := map[string]float64{
-		"": 1, "b": 1,
-		"kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12,
-		"kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40,
-	}
-	u, ok := units[unit]
+	u, ok := sizeUnits[unit]
 	if !ok {
 		return 0, fmt.Errorf("size %q: use B, KB, MB, GB, TB or KiB, MiB, GiB, TiB", s)
 	}

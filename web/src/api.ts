@@ -88,6 +88,36 @@ export interface ConfigFile {
   version: string;
 }
 
+export type FieldKind = "object" | "map" | "list" | "string" | "bool" | "duration" | "strings" | "compare";
+
+export type FieldRef = "rules" | "providers" | "categories";
+
+export interface ConfigField {
+  key: string;
+  kind: FieldKind;
+  doc: string;
+  entry?: string;
+  values?: string[];
+  ref?: FieldRef;
+  template?: boolean;
+  default?: string;
+  example?: string;
+  fields?: ConfigField[];
+}
+
+export interface Placeholder {
+  name: string;
+  doc: string;
+  model?: boolean;
+}
+
+export interface ConfigReference {
+  fields: ConfigField[];
+  placeholders: Placeholder[];
+  date_tokens: string[];
+  default_categories: string[];
+}
+
 export interface EditResult {
   version: string;
   reload_error?: string;

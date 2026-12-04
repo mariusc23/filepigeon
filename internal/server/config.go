@@ -19,6 +19,10 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]string{"path": path, "yaml": string(data), "version": config.Version(data)})
 }
 
+func (s *Server) configReference(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, config.Reference())
+}
+
 type putConfigRequest struct {
 	YAML    string `json:"yaml"`
 	Version string `json:"version"`
