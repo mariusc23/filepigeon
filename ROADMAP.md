@@ -171,8 +171,8 @@ Goal: you do not need a terminal to use filepigeon on the Mac.
 
 - [x] Wails v3 menubar app: count of pending reviews, pause, open the web UI.
 - [ ] Notifications ("Organized 12 files") with an Undo button. The code is
-      done, but macOS has refused permission in every test launch so far,
-      signed or not.
+      done. macOS showed its one-time permission prompt while nobody was
+      there, so the test needs notifications turned on in System Settings.
 - [x] The daemon runs inside the `.app` as a login item, so macOS asks for
       folder access once, for one identity.
 - [ ] Drag files onto the menubar icon to organize them. Finder Quick Action.

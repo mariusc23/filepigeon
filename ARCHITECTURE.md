@@ -210,10 +210,14 @@ When Finder starts it without arguments, it runs `app`.
 - **Window.** "Open filepigeon" loads the web UI from the daemon at
   `#token=…&to=<route>`. The page exchanges the token for the session cookie
   and removes it from the URL, as with `filepigeon open`. Close hides the
-  window.
+  window. While the window is open, the app shows in the Dock and in
+  Cmd-Tab.
 - **Notifications.** A `run` event with applied files sends "Organized N
-  files" with an Undo action, which undoes that plan. When macOS does not
-  give permission, the app logs "notifications are off" and continues.
+  files" with an Undo action, which undoes that plan. macOS asks for
+  permission only once for each bundle ID: if that prompt goes away without
+  an answer, later requests fail without a prompt. While notifications are
+  off, the menu shows "Allow notifications…", which opens the app's page in
+  System Settings.
 - **Signature.** `app:build` signs ad hoc, or with the identity in
   `FILEPIGEON_SIGN`.
 - **Login item.** "Open at login" uses `SMAppService` through Wails.

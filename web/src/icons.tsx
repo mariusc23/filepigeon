@@ -41,9 +41,12 @@ export function Icon({ name, class: cls }: { name: IconName; class?: string }) {
 
 export function Mark({ class: cls }: { class?: string }) {
   return (
-    <svg class={cls} viewBox="0 0 32 32" aria-hidden="true">
-      <path fill="currentColor" d="M6 20c2-7 8-11 15-10l5-3-1 5c2 2 2 6 0 8-3 4-10 5-15 3l-5 3 1-6z" />
-      <circle fill="var(--primary)" cx="21" cy="13" r="1.4" />
+    <svg class={cls} viewBox="1.8 0 32 32" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M9 4H16.2V9.3A2.2 2.2 0 0 0 18.4 11.5H24V14.6L28.6 16.9L24 19.2V26A2 2 0 0 1 22 28H9A2 2 0 0 1 7 26V6A2 2 0 0 1 9 4ZM17.6 4.3L23.7 10.3H18.9A1.3 1.3 0 0 1 17.6 9Z"
+      />
+      <circle fill="var(--primary)" cx="19" cy="17.1" r="1.7" />
     </svg>
   );
 }

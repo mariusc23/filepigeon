@@ -56,7 +56,7 @@ type desktop struct {
 	tray  *application.SystemTray
 	notes *notifications.NotificationService
 
-	summary, problem, pause, run *application.MenuItem
+	summary, problem, pause, run, allowNotes *application.MenuItem
 
 	daemons sync.WaitGroup
 
@@ -145,6 +145,11 @@ func (d *desktop) buildTray() {
 		d.post(path, map[string]string{})
 	})
 	menu.AddSeparator()
+	d.allowNotes = menu.Add("Allow notifications…").SetHidden(true).OnClick(func(*application.Context) {
+		if err := d.app.Browser.OpenURL(notificationSettingsURL); err != nil {
+			slog.Error("open notification settings", "err", err)
+		}
+	})
 	login := menu.AddCheckbox("Open at login", false)
 	if st, err := d.app.Autostart.Status(); err == nil {
 		login.SetChecked(st.Enabled)
@@ -244,7 +249,9 @@ func (d *desktop) refresh() {
 	d.mu.Lock()
 	d.paused = st.Paused
 	d.mu.Unlock()
+	notesOn, _ := d.notes.CheckNotificationAuthorization()
 	application.InvokeAsync(func() {
+		d.allowNotes.SetHidden(notesOn)
 		d.tray.SetLabel(st.label())
 		d.summary.SetLabel(st.summary()).SetEnabled(true)
 		d.problem.SetLabel(st.problem()).SetHidden(st.problem() == "")
@@ -320,10 +327,12 @@ func (d *desktop) show(route string) {
 			d.window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 				d.window.Hide()
 				e.Cancel()
+				application.InvokeAsync(func() { showInAppSwitcher(false) })
 			})
 		} else if route != "" {
 			d.window.ExecJS(fmt.Sprintf("location.hash = %q", route))
 		}
+		showInAppSwitcher(true)
 		d.window.Show()
 		d.window.Focus()
 		d.app.Show()
@@ -333,13 +342,12 @@ func (d *desktop) show(route string) {
 const (
 	organizedCategory = "organized"
 	undoAction        = "undo"
+	// macOS asks for permission only once per bundle ID. After that, the
+	// user can only turn notifications on in System Settings.
+	notificationSettingsURL = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + bundleID
 )
 
 func (d *desktop) setupNotifications() {
-	if ok, err := d.notes.RequestNotificationAuthorization(); err != nil || !ok {
-		slog.Info("notifications are off", "err", err)
-		return
-	}
 	err := d.notes.RegisterNotificationCategory(notifications.NotificationCategory{
 		ID:      organizedCategory,
 		Actions: []notifications.NotificationAction{{ID: undoAction, Title: "Undo"}},
@@ -362,6 +370,11 @@ func (d *desktop) setupNotifications() {
 			d.show("history")
 		}
 	})
+	ok, err := d.notes.RequestNotificationAuthorization()
+	if err != nil || !ok {
+		slog.Info("notifications are off", "err", err)
+	}
+	application.InvokeAsync(func() { d.allowNotes.SetHidden(ok) })
 }
 
 func (d *desktop) notify(e daemonEvent) {
