@@ -129,6 +129,24 @@ export interface PreviewResult {
   problems: { path: string; error: string }[];
 }
 
+export interface SuggestPreview {
+  folder: string;
+  dest: string;
+  groups: Action[][];
+  skipped: string[];
+  problems: { path: string; error: string }[];
+  error?: string;
+}
+
+export interface SuggestResult {
+  summary: string;
+  provider: string;
+  model: string;
+  section: string;
+  yaml: string;
+  previews: SuggestPreview[];
+}
+
 export interface ApproveResult {
   plan_id: string;
   done: number;

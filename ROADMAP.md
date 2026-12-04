@@ -203,6 +203,12 @@ Goal: you do not need a terminal to use filepigeon on the Mac.
 - [ ] Vision model descriptions for photos. OCR for scanned PDFs. On macOS
       27, `filepigeon-fm` can send photos to the Apple model as a
       `Transcript.ImageAttachment` when the client sends `image_url` parts.
+- [x] Config drafts: `filepigeon suggest <folder>` reads the folder (names,
+      types, dates, subfolders, short excerpts) and asks the model for rules.
+      `suggest --prompt "put invoices by year under Documents"` changes the
+      config as described. The draft is checked with the config parser,
+      previewed without the model, and never saved. The web UI shows it on
+      the Folders pages and puts it into the config editor.
 - [ ] Learn from corrections: after three similar manual fixes, suggest a rule.
 - [ ] Learn the existing layout: show the model sample names from each
       destination folder.
