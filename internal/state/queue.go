@@ -145,6 +145,15 @@ func (s *Store) SyncQueue(folder string, scanned []string, groups [][]core.Actio
 	return changed, tx.Commit()
 }
 
+func (s *Store) ForgetRejections(paths []string) error {
+	for _, p := range paths {
+		if _, err := s.db.Exec(`DELETE FROM queue WHERE path = ? AND status = ?`, p, StatusRejected); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // effect ignores the reasons, because a reason can change while the files get
 // the same changes, for example when the model answer comes from the cache.
 func effect(actions string) string {

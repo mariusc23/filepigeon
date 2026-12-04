@@ -162,7 +162,12 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return fmt.Errorf("filepigeon daemon at %s: %w", c.base, err)
 	}
-	defer resp.Body.Close()
+	// Read the body to the end, so that the transport can use the
+	// connection again and does not open a new one for the next request.
+	defer func() {
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}()
 	if resp.StatusCode >= 300 {
 		var e struct{ Error string }
 		json.NewDecoder(resp.Body).Decode(&e)

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -137,5 +138,60 @@ func TestDaemonRunsFoldersOneAtATimeAndHonorsPause(t *testing.T) {
 	defer mu.Unlock()
 	if runs[scheduled] < 2 || overlap {
 		t.Fatalf("after resume: runs %v, overlap %v", runs, overlap)
+	}
+}
+
+func TestDoRunsJobsBetweenFolderRuns(t *testing.T) {
+	dir := t.TempDir()
+	var (
+		mu      sync.Mutex
+		running int
+		overlap bool
+	)
+	busy := func() {
+		mu.Lock()
+		running++
+		overlap = overlap || running > 1
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+	}
+	d := &Daemon{
+		Folders: []Folder{{Path: dir, Run: func(context.Context) (time.Duration, error) {
+			busy()
+			return 0, nil
+		}}},
+		Debounce:   time.Millisecond,
+		Rescan:     5 * time.Millisecond,
+		PausePoll:  time.Hour,
+		RetryWatch: time.Hour,
+		Paused:     func(string) bool { return false },
+		Log:        slog.New(slog.DiscardHandler),
+	}
+	if err := d.Do(context.Background(), func(context.Context) {}); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("before Run: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- d.Run(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+
+	jobs := 0
+	for range 5 {
+		if err := d.Do(ctx, func(context.Context) { busy(); jobs++ }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 5 || overlap {
+		t.Fatalf("jobs %d, overlap %v", jobs, overlap)
+	}
+	if err := d.Do(context.Background(), func(context.Context) {}); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("after Run: %v", err)
 	}
 }

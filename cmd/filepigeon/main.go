@@ -60,6 +60,7 @@ func newRootCmd() *cobra.Command {
 		newUndoCmd(a),
 		newWatchCmd(a),
 		newRunCmd(a),
+		newOrganizeCmd(a),
 		newExplainCmd(a),
 		newConfigCmd(a),
 		newReviewCmd(a),

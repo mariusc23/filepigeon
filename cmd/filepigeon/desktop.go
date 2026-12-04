@@ -21,12 +21,18 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+
+	"github.com/mariusc23/filepigeon/internal/server"
 )
 
 //go:embed tray.png
 var trayIcon []byte
 
 const bundleID = "com.github.mariusc23.filepigeon"
+
+// onFiles receives the files that are dropped on the menu bar icon or sent
+// with the Finder service.
+var onFiles func(paths []string)
 
 func init() {
 	extraCommands = append(extraCommands, newAppCmd)
@@ -109,6 +115,9 @@ func (a *app) runApp(ctx context.Context) error {
 	// the one instance of the app.
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		started.Do(func() {
+			onFiles = d.organize
+			application.InvokeAsync(registerServices)
+			go d.enableDrop()
 			go d.connect()
 			d.setupNotifications()
 		})
@@ -230,6 +239,74 @@ func (d *desktop) connect() {
 	}
 }
 
+// enableDrop waits for the menu bar icon, because Wails creates it after the
+// app starts.
+func (d *desktop) enableDrop() {
+	for range 50 {
+		done := make(chan bool, 1)
+		application.InvokeAsync(func() { done <- enableTrayDrop() })
+		if <-done {
+			return
+		}
+		select {
+		case <-d.ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	slog.Warn("the menu bar icon does not take dropped files")
+}
+
+// organize waits for the daemon, because the Finder service can start the
+// app.
+func (d *desktop) organize(paths []string) {
+	go func() {
+		c := d.current()
+		for wait := 0; c == nil && wait < 300 && d.ctx.Err() == nil; wait++ {
+			time.Sleep(100 * time.Millisecond)
+			c = d.current()
+		}
+		if c == nil {
+			d.showError("The daemon did not start, so the files were not organized.")
+			return
+		}
+		var res server.OrganizeResult
+		if err := c.do(d.ctx, http.MethodPost, "/api/organize", map[string]any{"paths": paths}, &res); err != nil {
+			slog.Error("organize", "err", err)
+			d.showError(err.Error())
+			return
+		}
+		slog.Info("organize", "files", len(paths), "organized", res.Organized, "review", res.Review, "unchanged", res.Unchanged, "problems", len(res.Problems))
+		d.refresh()
+		if res.Review > 0 {
+			d.show("review")
+		}
+		if len(res.Problems) > 0 {
+			var lines []string
+			for _, p := range res.Problems {
+				lines = append(lines, tildePath(p.Path)+": "+p.Error)
+			}
+			d.showError(strings.Join(lines, "\n"))
+		}
+		if res.Organized == 0 && res.Review == 0 && len(res.Problems) == 0 {
+			d.tell("Nothing to change", files(res.Unchanged)+" already in place")
+		}
+	}()
+}
+
+func (d *desktop) showError(msg string) {
+	application.InvokeAsync(func() {
+		d.app.Dialog.Error().SetTitle("filepigeon").SetMessage(msg).Show()
+	})
+}
+
+func (d *desktop) tell(title, body string) {
+	err := d.notes.SendNotification(notifications.NotificationOptions{ID: fmt.Sprint(time.Now().UnixNano()), Title: title, Body: body})
+	if err != nil {
+		slog.Info("notification", "err", err)
+	}
+}
+
 func (d *desktop) current() *client {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -292,9 +369,7 @@ func (d *desktop) post(path string, body any) {
 	go func() {
 		if err := c.do(d.ctx, http.MethodPost, path, body, nil); err != nil {
 			slog.Error("menu action", "path", path, "err", err)
-			application.InvokeAsync(func() {
-				d.app.Dialog.Error().SetTitle("filepigeon").SetMessage(err.Error()).Show()
-			})
+			d.showError(err.Error())
 			return
 		}
 		d.refresh()

@@ -67,6 +67,10 @@ var bundleExts = map[string]bool{
 	".band": true, ".logicx": true, ".xcodeproj": true, ".xcworkspace": true, ".playground": true,
 }
 
+func IsBundle(path string) bool {
+	return bundleExts[strings.ToLower(filepath.Ext(path))]
+}
+
 type ScanOptions struct {
 	Settle    time.Duration
 	Ignore    []string
@@ -95,7 +99,7 @@ func Scan(dir string, opts ScanOptions) (files []File, retry time.Duration, err 
 				return fs.SkipDir
 			}
 			return nil
-		case e.IsDir() && bundleExts[ext]:
+		case e.IsDir() && IsBundle(name):
 			paths = append(paths, path)
 			return fs.SkipDir
 		case e.IsDir() && opts.Recursive:

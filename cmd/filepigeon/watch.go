@@ -44,7 +44,10 @@ type runResult struct {
 	PlanID  string
 	Applied int
 	Files   int
+	// Queued counts the review items that this run added or changed.
+	// Waiting counts the files that wait for review after it.
 	Queued  int
+	Waiting int
 	Err     error
 }
 
@@ -97,14 +100,26 @@ func (a *app) newDaemon(targets []target, store *state.Store, o daemonOptions) (
 }
 
 func runFolder(ctx context.Context, t target, opts core.ScanOptions, auto bool, store *state.Store, o daemonOptions) (time.Duration, error) {
-	path, out := t.folder.Path, o.out
+	path := t.folder.Path
 	files, retry, err := core.Scan(path, opts)
 	if err != nil {
 		return 0, errors.Join(err, store.RecordRun(path, 0, err))
 	}
+	r := settle(ctx, t, files, auto, store, o)
+	r.Err = errors.Join(r.Err, store.RecordRun(path, r.Applied, r.Err))
+	if o.onRun != nil {
+		o.onRun(r)
+	}
+	return retry, r.Err
+}
+
+// settle plans files, applies the actions that may run now, and queues the
+// rest for review.
+func settle(ctx context.Context, t target, files []core.File, auto bool, store *state.Store, o daemonOptions) runResult {
+	path, out := t.folder.Path, o.out
 	plan, err := t.planner.Build(ctx, files)
 	if err != nil {
-		return retry, errors.Join(err, store.RecordRun(path, 0, err))
+		return runResult{Folder: path, Err: err}
 	}
 
 	now := core.Plan{ID: plan.ID, Created: plan.Created}
@@ -148,20 +163,18 @@ func runFolder(ctx context.Context, t target, opts core.ScanOptions, auto bool, 
 		}
 	}
 	queued, syncErr := store.SyncQueue(path, scanned, queue)
-	runErr := errors.Join(plan.Err(), applyErr, syncErr)
 	if applied > 0 || queued > 0 {
 		slog.Info("run", "folder", path, "applied", applied, "queued", queued)
 		if out != nil && queued > 0 {
 			fmt.Fprintf(out, "%s: %d item(s) wait for `filepigeon review`.\n", tildePath(path), queued)
 		}
 	}
-	runErr = errors.Join(runErr, store.RecordRun(path, applied, runErr))
-	if o.onRun != nil {
-		done := now
-		done.Actions = now.Actions[:applied]
-		o.onRun(runResult{Folder: path, PlanID: now.ID, Applied: applied, Files: len(done.Groups()), Queued: queued, Err: runErr})
+	done := now
+	done.Actions = now.Actions[:applied]
+	return runResult{
+		Folder: path, PlanID: now.ID, Applied: applied, Files: len(done.Groups()), Queued: queued, Waiting: len(queue),
+		Err: errors.Join(plan.Err(), applyErr, syncErr),
 	}
-	return retry, runErr
 }
 
 func newWatchCmd(a *app) *cobra.Command {

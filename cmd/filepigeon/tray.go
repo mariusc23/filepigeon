@@ -19,18 +19,17 @@ type trayStatus struct {
 func readTrayStatus(ctx context.Context, c *client) (trayStatus, error) {
 	var st struct {
 		PausedAll bool `json:"paused_all"`
+		Queued    int  `json:"queued"`
 		Folders   []struct {
 			Path      string `json:"path"`
-			Queued    int    `json:"queued"`
 			LastError string `json:"last_error"`
 		} `json:"folders"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/api/status", nil, &st); err != nil {
 		return trayStatus{}, err
 	}
-	out := trayStatus{Paused: st.PausedAll}
+	out := trayStatus{Paused: st.PausedAll, Queued: st.Queued}
 	for _, f := range st.Folders {
-		out.Queued += f.Queued
 		if f.LastError != "" {
 			out.Failing = append(out.Failing, filepath.Base(f.Path))
 		}

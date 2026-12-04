@@ -175,7 +175,8 @@ Goal: you do not need a terminal to use filepigeon on the Mac.
       there, so the test needs notifications turned on in System Settings.
 - [x] The daemon runs inside the `.app` as a login item, so macOS asks for
       folder access once, for one identity.
-- [ ] Drag files onto the menubar icon to organize them. Finder Quick Action.
+- [x] Drag files onto the menubar icon to organize them. Finder Quick Action
+      (a macOS service, "Organize with filepigeon"), and `filepigeon organize`.
 - [x] Ad-hoc signing is enough. No notarization or auto-update.
 - [ ] Linux: tray icon and a systemd user unit.
 

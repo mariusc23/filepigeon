@@ -44,6 +44,9 @@ type Server struct {
 	Trigger func(folder string) bool
 	Detect  func(ctx context.Context) []config.Server
 	Preview func(ctx context.Context, data []byte, folder string, useModel bool) (core.Plan, error)
+	// Organize plans the files with the rules of their folders. It applies
+	// what an auto folder may apply and queues the rest for review.
+	Organize func(ctx context.Context, paths []string) (OrganizeResult, error)
 
 	WebAccessOverride string
 
@@ -76,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/config/set", s.setConfig)
 	api.HandleFunc("POST /api/config/providers", s.addProvider)
 	api.HandleFunc("POST /api/preview", s.preview)
+	api.HandleFunc("POST /api/organize", s.organize)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -231,6 +235,11 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	waiting, err := s.Store.Queue("")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	cfg := s.Config()
 	folders := []folderStatus{}
 	for _, f := range cfg.Folders {
@@ -253,6 +262,7 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 	home, _ := os.UserHomeDir()
 	writeJSON(w, map[string]any{
 		"paused_all": all.Paused, "config": cfg.Path, "home": home, "folders": folders, "web_access": s.webAccess(),
+		"queued": len(waiting),
 	})
 }
 

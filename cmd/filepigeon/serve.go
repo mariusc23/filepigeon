@@ -158,6 +158,24 @@ func (r *serveRuntime) Preview(ctx context.Context, data []byte, folder string, 
 	return p.Build(ctx, files)
 }
 
+// Organize runs on the daemon's worker, so that it never plans or changes
+// files at the same time as a folder run.
+func (r *serveRuntime) Organize(ctx context.Context, paths []string) (server.OrganizeResult, error) {
+	r.mu.Lock()
+	cfg, d := r.cfg, r.d
+	r.mu.Unlock()
+	var (
+		res server.OrganizeResult
+		err error
+	)
+	if derr := d.Do(ctx, func(ctx context.Context) {
+		res, err = r.app.organize(ctx, cfg, paths, r.ff, r.store, r.opts)
+	}); derr != nil {
+		return res, derr
+	}
+	return res, err
+}
+
 func (r *serveRuntime) Stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -244,16 +262,17 @@ func (a *app) runDaemon(ctx context.Context, addr string, dirs []string, ff *fol
 		ui = os.DirFS(o.uiDir)
 	}
 	api := &server.Server{
-		Store:   store,
-		Config:  rt.Config,
-		Reload:  rt.Reload,
-		Files:   o.files,
-		Trash:   newTrash(),
-		Token:   token,
-		UI:      ui,
-		Hub:     hub,
-		Trigger: rt.Trigger,
-		Preview: rt.Preview,
+		Store:    store,
+		Config:   rt.Config,
+		Reload:   rt.Reload,
+		Files:    o.files,
+		Trash:    newTrash(),
+		Token:    token,
+		UI:       ui,
+		Hub:      hub,
+		Trigger:  rt.Trigger,
+		Preview:  rt.Preview,
+		Organize: rt.Organize,
 
 		WebAccessOverride: o.webAccess,
 		Detect: func(ctx context.Context) []config.Server {

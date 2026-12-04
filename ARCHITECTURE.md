@@ -116,6 +116,14 @@ The CLI and the daemon share the SQLite state:
   get (the model server is down, or answers 401, 404, 429 or 5xx) stops the
   plan. `review approve` applies the chosen rows as one plan, so `undo`
   reverses them together.
+- **Organize.** `filepigeon organize <file...>` and `POST /api/organize`
+  plan only the given files. A file gets the rules and mode of the configured
+  folder whose path or destination holds it, the closest one first. A file
+  outside every configured folder gets the built-in rules of an unconfigured
+  folder and goes to review. In the daemon the request runs on the worker
+  (`daemon.Do`), between folder runs. It ignores pause, because the user asked
+  for it, and it reopens files that the user rejected before. Without a
+  daemon, the CLI takes the daemon lock and does the work itself.
 - **Pause.** `pause` and `resume` write a flag in the `folders` table. The
   daemon reads it before each run and polls it every 5 seconds to restart
   folders that it skipped.
@@ -205,8 +213,9 @@ When Finder starts it without arguments, it runs `app`.
   seconds. Quit waits up to 5 seconds for the daemon to stop.
 - **Through the API.** The menu reads `/api/status` and follows
   `/api/events` with the bearer token, also for its own daemon, so both
-  cases use one path. The label next to the icon is the number of queued
-  files, and is empty when nothing waits.
+  cases use one path. The label next to the icon is `queued` from
+  `/api/status`, the number of files that wait for review, and is empty when
+  nothing waits.
 - **Window.** "Open filepigeon" loads the web UI from the daemon at
   `#token=…&to=<route>`. The page exchanges the token for the session cookie
   and removes it from the URL, as with `filepigeon open`. Close hides the
@@ -218,6 +227,12 @@ When Finder starts it without arguments, it runs `app`.
   an answer, later requests fail without a prompt. While notifications are
   off, the menu shows "Allow notifications…", which opens the app's page in
   System Settings.
+- **Drop and Service.** Files dropped on the menu bar icon, and the Finder
+  service "Organize with filepigeon" (Services menu or right-click), go to
+  `/api/organize`. Wails has no drop support for the tray, so
+  `desktop_darwin.m` gives the status button a runtime subclass that takes
+  file URLs. `Info.plist` declares the service and the app answers it while
+  it runs. When files go to review, the window opens on Review.
 - **Signature.** `app:build` signs ad hoc, or with the identity in
   `FILEPIGEON_SIGN`.
 - **Login item.** "Open at login" uses `SMAppService` through Wails.

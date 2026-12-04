@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -30,8 +31,37 @@ type Daemon struct {
 	RetryWatch time.Duration
 	Log        *slog.Logger
 
-	mu sync.Mutex
-	q  *runQueue
+	mu   sync.Mutex
+	q    *runQueue
+	jobs chan job
+	done chan struct{}
+}
+
+type job struct {
+	run      func(context.Context)
+	finished chan struct{}
+}
+
+var ErrNotRunning = errors.New("the daemon does not run")
+
+// Do runs fn between folder runs and waits for it to end.
+func (d *Daemon) Do(ctx context.Context, fn func(context.Context)) error {
+	d.mu.Lock()
+	jobs, done := d.jobs, d.done
+	d.mu.Unlock()
+	if jobs == nil {
+		return ErrNotRunning
+	}
+	j := job{run: fn, finished: make(chan struct{})}
+	select {
+	case jobs <- j:
+	case <-done:
+		return ErrNotRunning
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	<-j.finished
+	return nil
 }
 
 // Trigger adds the folder to the run queue. It returns false when the daemon
@@ -56,9 +86,11 @@ func (d *Daemon) Trigger(path string) bool {
 // overlap. Watchers and schedules only add folders to the run queue.
 func (d *Daemon) Run(ctx context.Context) error {
 	q := &runQueue{queued: map[int]bool{}, ch: make(chan int, len(d.Folders))}
+	jobs, done := make(chan job), make(chan struct{})
 	d.mu.Lock()
-	d.q = q
+	d.q, d.jobs, d.done = q, jobs, done
 	d.mu.Unlock()
+	defer close(done)
 	var wg sync.WaitGroup
 	for i, f := range d.Folders {
 		wg.Add(1)
@@ -80,6 +112,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case j := <-jobs:
+			j.run(ctx)
+			close(j.finished)
 		case <-poll.C:
 			for i := range skipped {
 				if !d.Paused(d.Folders[i].Path) {
