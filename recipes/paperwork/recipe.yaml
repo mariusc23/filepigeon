@@ -1,6 +1,6 @@
 name: paperwork
-description: Asks the model what each PDF, Word file or scan is and files it with the rest of your paperwork. Tax forms go into the folder of their tax year, bills by year and company, statements by account, and records about a home, car, pet or person into a folder of their own. Each file gets a name such as "2025-03-28 Xcel Energy Bill". The folder gets a provider.
-version: 1
+description: Asks the model what each PDF, Word file or scan is and files it with the rest of your paperwork. Tax forms go into the folder of their tax year, bills by year and company, statements by account, records about a home, car, pet or person into a folder of their own, and guides and maps into Reference. Each file gets a name such as "2025-03-28 Xcel Energy Bill". The folder gets a provider.
+version: 2
 tags: [documents, finance, taxes, scans]
 params:
   - name: dest
@@ -9,24 +9,25 @@ params:
 categories:
   Taxes: tax forms and returns, such as W-2, 1099, 1098, 1095, K-1, property tax bills, estimated tax payments, IRS and state tax letters. A tax form from a bank or an employer is here, not in Statements or Work.
   Donations: receipts and letters for gifts to charities
-  Bills: bills for utilities, phone, internet, HOA dues, rent and subscriptions. Medical bills are in Medical.
+  Bills: bills for utilities, phone, internet, HOA dues, rent, childcare and subscriptions. Medical bills are in Medical.
   Statements: monthly or yearly statements of bank, credit card, brokerage, retirement, loan and mortgage accounts
-  Receipts: receipts, orders and invoices for things you bought
-  Work: paystubs, offer letters, employment agreements, benefits and retirement plan documents from an employer
+  Receipts: receipts, orders and invoices for things you bought. An invoice that you or your business sent is in Work.
+  Work: documents about a job or your own business, such as paystubs, offer letters, employment and contractor agreements, statements of work, timesheets, invoices to clients, benefits and retirement plan documents
   Insurance: insurance policies, declarations, ID cards, renewals and claims, for any kind of insurance
-  Medical: visit summaries, lab results, prescriptions, vaccination records, explanations of benefits and medical bills for a person
-  Pets: vet records, vaccination certificates, adoption papers and licenses for a pet
+  Medical: visit summaries, lab results, prescriptions, vaccination records, explanations of benefits and medical bills for a person. Records about an animal are in Pets.
+  Pets: vet visits, invoices and receipts from a vet, vaccination certificates, adoption papers and licenses for a pet
   Home: documents about a home, such as a purchase or closing document, deed, lease, appraisal, inspection, HOA rules, repair or warranty. Home insurance is in Insurance.
   Vehicles: documents about a vehicle, such as a title, registration, purchase, loan agreement or service record. Car insurance is in Insurance.
   Identity: passports, driver licenses, birth and marriage certificates, Social Security cards and visas
-  Legal: contracts, signed agreements, wills, powers of attorney and court documents that are not about a home or vehicle
+  Legal: contracts, signed agreements, waivers, wills, powers of attorney and court documents that are not about a home, a vehicle or work
   Education: transcripts, diplomas, certificates, enrollment and tuition documents
   Manuals: user manuals, quick start guides, warranties and spec sheets for a product
   Travel: itineraries, bookings, tickets and boarding passes
+  Reference: guides, maps, cheat sheets, recipes, articles and other documents that you keep to read, not about an account, a purchase or a person
   Letters: letters and notices that fit no other category
 folder:
   path: "{downloads}"
-  rules: [taxes, donations, bills, statements, receipts, work, insurance, medical, pets, home, vehicles, identity, legal, education, manuals, travel, letters]
+  rules: [taxes, donations, bills, statements, receipts, work, insurance, medical, pets, home, vehicles, identity, legal, education, manuals, travel, reference, letters]
 rules:
   taxes:
     why: The model says it is a tax form. It goes to the year that it reports on, not the year that it came.
@@ -81,6 +82,10 @@ rules:
   travel:
     match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Travel }
     action: { move: "${dest}/Travel/{date:yyyy}", rename: "{date} {title}" }
+  reference:
+    why: Reference documents usually have a good name, so they keep it.
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Reference }
+    action: { move: "${dest}/Reference" }
   letters:
     match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Letters }
     action: { move: "${dest}/Letters/{date:yyyy}", rename: "{date} {vendor} {title}" }

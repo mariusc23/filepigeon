@@ -13,7 +13,7 @@ import (
 	"github.com/mariusc23/filepigeon/internal/core"
 )
 
-const promptVersion = "4"
+const promptVersion = "5"
 
 const unknownCategory = "Unknown"
 
@@ -30,11 +30,11 @@ var FieldHints = map[string]string{
 	"doc_type": "a short document type, such as Invoice, Receipt, Statement or Contract",
 	"person":   "the main person the document is about",
 	"pet":      "the name of the pet the document is about",
-	"product":  "the brand and model of the product, such as LG LRFLS3206S Refrigerator",
-	"property": "the street address of the home the document is about, without city or zip, such as 370 Conrad Dr",
-	"tax_year": "the tax year the document reports on as YYYY; a form issued in early 2026 is usually for 2025",
+	"product":  "the brand, model and kind of the product, such as LG LRFLS3206S Refrigerator, not a part or file number",
+	"property": "the street address of the home the document is about, in title case, without city or zip, such as 370 Conrad Dr",
+	"tax_year": "the tax year the document reports on as YYYY, as the document shows it; a form issued in January or February is usually for the year before",
 	"title":    "a short descriptive title of 2 to 6 words",
-	"vendor":   "the company or person that issued the document",
+	"vendor":   "the company or person that issued the document, by its short common name in title case, without Inc., LLC, Ltd. or N.A., such as Xcel Energy",
 	"vehicle":  "the year, make and model of the vehicle, such as 2016 Ford F-150",
 }
 
