@@ -1,27 +1,11 @@
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { api, type Entry, type PlanSummary, type UndoResult } from "../api";
 import { Empty, PageHeader, Tags } from "../components";
 import { Icon } from "../icons";
-import { useApp, useTilde } from "../context";
+import { useApp, useCan, useTilde } from "../context";
+import { useFetch } from "../fetch";
 import { base, dir, plural, rel, when } from "../format";
 import s from "./history.module.css";
-
-function useFetch<T>(path: string, initial: T, enabled = true): T {
-  const { tick, fail } = useApp();
-  const [data, setData] = useState<T>(initial);
-  useEffect(() => {
-    if (!enabled) return;
-    let current = true;
-    api<T>(path).then(
-      (d) => current && setData(d),
-      (err) => current && fail(err),
-    );
-    return () => {
-      current = false;
-    };
-  }, [path, tick, enabled, fail]);
-  return data;
-}
 
 export function History() {
   const plans = useFetch<PlanSummary[] | null>("/api/history?limit=100", null);
@@ -51,6 +35,7 @@ export function History() {
 
 function Plan({ plan: p }: { plan: PlanSummary }) {
   const { reload, toast, fail } = useApp();
+  const { act } = useCan();
   const [open, setOpen] = useState(false);
   const entries = useFetch<Entry[] | null>(`/api/history/${encodeURIComponent(p.id)}`, null, open);
   const undone = p.reverted === p.actions;
@@ -80,18 +65,20 @@ function Plan({ plan: p }: { plan: PlanSummary }) {
           </span>
           <span class={s.right}>
             {state && <span class="badge">{state}</span>}
-            <button
-              type="button"
-              class="quiet small"
-              disabled={undone}
-              onClick={(e) => {
-                e.preventDefault();
-                undo();
-              }}
-            >
-              <Icon name="undo" />
-              Undo
-            </button>
+            {act && (
+              <button
+                type="button"
+                class="quiet small"
+                disabled={undone}
+                onClick={(e) => {
+                  e.preventDefault();
+                  undo();
+                }}
+              >
+                <Icon name="undo" />
+                Undo
+              </button>
+            )}
           </span>
         </summary>
         <ul class={s.entries}>

@@ -71,29 +71,45 @@ func UndoPlan(j Journal, t Trash, planID string) (string, int, error) {
 	if len(entries) == 0 {
 		return "", 0, ErrNothingToUndo
 	}
+	// blocked holds the paths where a failed move did not put a file back.
+	// An earlier entry that ends at such a path is for the same file and must
+	// not run, because another file can be at that path.
+	blocked := map[string]bool{}
+	var errs []error
 	reverted := 0
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
-		switch e.Action.Kind {
-		case KindTrash:
-			if e.Action.To == "" {
-				return planID, reverted, fmt.Errorf("restore %s: trash location unknown", e.Action.From)
+		if blocked[e.Action.To] {
+			blocked[e.Action.From] = true
+			continue
+		}
+		if err := revert(e.Action, t); err != nil {
+			if e.Action.Kind != KindTag {
+				blocked[e.Action.From] = true
 			}
-			err = t.Restore(e.Action.To, e.Action.From)
-		case KindCopy:
-			_, err = t.Trash(e.Action.To)
-		case KindTag:
-			err = RemoveTags(e.Action.From, e.Action.Tags)
-		default:
-			err = Move(e.Action.To, e.Action.From)
-		}
-		if err != nil {
-			return planID, reverted, fmt.Errorf("restore %s: %w", e.Action.From, err)
-		}
-		if err := j.MarkReverted(e.ID); err != nil {
-			return planID, reverted + 1, fmt.Errorf("journal restore %s: %w", e.Action.From, err)
+			errs = append(errs, fmt.Errorf("restore %s: %w", e.Action.From, err))
+			continue
 		}
 		reverted++
+		if err := j.MarkReverted(e.ID); err != nil {
+			return planID, reverted, errors.Join(append(errs, fmt.Errorf("journal restore %s: %w", e.Action.From, err))...)
+		}
 	}
-	return planID, reverted, nil
+	return planID, reverted, errors.Join(errs...)
+}
+
+func revert(a Action, t Trash) error {
+	switch a.Kind {
+	case KindTrash:
+		if a.To == "" {
+			return errors.New("trash location unknown")
+		}
+		return t.Restore(a.To, a.From)
+	case KindCopy:
+		_, err := t.Trash(a.To)
+		return err
+	case KindTag:
+		return RemoveTags(a.From, a.Tags)
+	}
+	return Move(a.To, a.From)
 }

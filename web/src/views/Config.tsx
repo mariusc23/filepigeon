@@ -1,13 +1,14 @@
+import { Fragment, type Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, SignedOut, type Action, type EditResult, type PreviewResult } from "../api";
 import { Empty, PageHeader, Reasons, Tags } from "../components";
 import { Icon } from "../icons";
 import { configStore, loadConfig, STALE } from "../configstore";
-import { useApp, useTilde } from "../context";
+import { useApp, useCan, useTilde } from "../context";
 import { addedTags, base, fileActions, plural, rel, where } from "../format";
 import { useStore } from "../store";
+import { tokens } from "../yaml";
 import s from "./config.module.css";
-import r from "./review.module.css";
 
 const saveKey = navigator.userAgent.includes("Mac") ? "⌘S" : "Ctrl+S";
 
@@ -30,10 +31,12 @@ function ruleLine(yaml: string, name: string): number {
 
 export function Config({ arg }: { arg: string }) {
   const { toast, fail } = useApp();
+  const { configure } = useCan();
   const tilde = useTilde();
   const cfg = useStore(configStore);
   const gutter = useRef<HTMLPreElement>(null);
   const text = useRef<HTMLTextAreaElement>(null);
+  const paint = useRef<HTMLPreElement>(null);
   const leaving = useRef(false);
   const shown = useRef("");
 
@@ -89,10 +92,10 @@ export function Config({ arg }: { arg: string }) {
     }
     if ((e.metaKey || e.ctrlKey) && e.key === "s") {
       e.preventDefault();
-      if (dirty && !cfg.saving) save();
+      if (configure && dirty && !cfg.saving) save();
       return;
     }
-    if (e.key === "Tab" && !leaving.current && !e.shiftKey) {
+    if (configure && e.key === "Tab" && !leaving.current && !e.shiftKey) {
       e.preventDefault();
       document.execCommand("insertText", false, "  ");
     }
@@ -104,33 +107,43 @@ export function Config({ arg }: { arg: string }) {
       <PageHeader
         title="Config"
         lede={
-          <>
-            filepigeon checks the config before it saves it, keeps the previous file as{" "}
-            <code>{base(cfg.path)}.bak</code>, and uses the new config at once. Your comments and layout stay as you
-            wrote them.
-          </>
+          configure ? (
+            <>
+              filepigeon checks the config before it saves it, keeps the previous file as{" "}
+              <code>{base(cfg.path)}.bak</code>, and uses the new config at once. Your comments and layout stay as you
+              wrote them.
+            </>
+          ) : (
+            "The web UI cannot change the config. Edit the file in a text editor; filepigeon uses it when you save."
+          )
         }
         actions={
-          <>
-            <button
-              type="button"
-              class="quiet"
-              disabled={!dirty}
-              onClick={() => configStore.set({ draft: cfg.saved, error: "" })}
-            >
-              Discard changes
-            </button>
-            <button type="button" class="approve" disabled={!dirty || cfg.saving} onClick={save}>
-              <Icon name="check" />
-              Save config
-            </button>
-          </>
+          configure && (
+            <>
+              <button
+                type="button"
+                class="quiet"
+                disabled={!dirty}
+                onClick={() => configStore.set({ draft: cfg.saved, error: "" })}
+              >
+                Discard changes
+              </button>
+              <button type="button" class="approve" disabled={!dirty || cfg.saving} onClick={save}>
+                <Icon name="check" />
+                Save config
+              </button>
+            </>
+          )
         }
       />
       <div class={`frame ${s.editor}`}>
         <div class={`frame-head ${s.head}`}>
           <span class="path">{tilde(cfg.path)}</span>
-          <span class={`${s.saved} ${dirty ? s.dirty : ""}`}>{dirty ? "Not saved" : "Saved"}</span>
+          {configure ? (
+            <span class={`${s.saved} ${dirty ? s.dirty : ""}`}>{dirty ? "Not saved" : "Saved"}</span>
+          ) : (
+            <span class={s.saved}>Read only</span>
+          )}
         </div>
         {missing && (
           <div class={s.note}>
@@ -154,31 +167,55 @@ export function Config({ arg }: { arg: string }) {
           <pre class={s.gutter} ref={gutter} aria-hidden="true">
             {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
           </pre>
-          <textarea
-            ref={text}
-            class={s.text}
-            value={draft}
-            spellcheck={false}
-            autocapitalize="off"
-            autocomplete="off"
-            wrap="off"
-            aria-label="Config file"
-            aria-describedby="cfg-hint"
-            onInput={(e) => configStore.set({ draft: e.currentTarget.value })}
-            onKeyDown={onKeyDown}
-            onScroll={(e) => {
-              if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
-            }}
-          />
+          <div class={s.stack}>
+            <Highlight text={draft} paint={paint} />
+            <textarea
+              ref={text}
+              class={s.text}
+              value={draft}
+              spellcheck={false}
+              autocapitalize="off"
+              autocomplete="off"
+              wrap="off"
+              readOnly={!configure}
+              aria-label="Config file"
+              aria-describedby={configure ? "cfg-hint" : undefined}
+              onInput={(e) => configStore.set({ draft: e.currentTarget.value })}
+              onKeyDown={onKeyDown}
+              onScroll={(e) => {
+                const { scrollTop, scrollLeft } = e.currentTarget;
+                if (gutter.current) gutter.current.scrollTop = scrollTop;
+                if (paint.current) {
+                  paint.current.scrollTop = scrollTop;
+                  paint.current.scrollLeft = scrollLeft;
+                }
+              }}
+            />
+          </div>
         </div>
-        <div class={s.foot}>
-          <span class="stamp" id="cfg-hint">
-            Tab indents. Press Esc, then Tab, to leave the editor. {saveKey} saves.
-          </span>
-        </div>
+        {configure && (
+          <div class={s.foot}>
+            <span class="stamp" id="cfg-hint">
+              Tab indents. Press Esc, then Tab, to leave the editor. {saveKey} saves.
+            </span>
+          </div>
+        )}
       </div>
       <Preview draft={draft} />
     </>
+  );
+}
+
+function Highlight({ text, paint }: { text: string; paint: Ref<HTMLPreElement> }) {
+  return (
+    <pre class={s.paint} ref={paint} aria-hidden="true">
+      {text.split("\n").map((line, i) => (
+        <Fragment key={i}>
+          {tokens(line).map((t, j) => (t.kind === "plain" ? t.text : <span key={j} class={s[t.kind]}>{t.text}</span>))}
+          {"\n"}
+        </Fragment>
+      ))}
+    </pre>
   );
 }
 
@@ -186,6 +223,7 @@ type Outcome = { result: PreviewResult } | { error: string } | null;
 
 function Preview({ draft }: { draft: string }) {
   const { status, fail } = useApp();
+  const { configure } = useCan();
   const tilde = useTilde();
   const [picked, setFolder] = useState("");
   const folder = picked || status.folders[0]?.path || "";
@@ -220,8 +258,9 @@ function Preview({ draft }: { draft: string }) {
   let state = "";
   if (planning) state = model ? "Planning; the model can take a while" : "Planning";
   else if (outcome && "result" in outcome) {
-    const { groups, skipped } = outcome.result;
+    const { groups, skipped, problems } = outcome.result;
     state = `${plural(groups.length, "file", "files")} would change, ${skipped.length} would stay`;
+    if (problems.length) state += `, ${problems.length} could not be planned`;
   }
 
   return (
@@ -229,7 +268,11 @@ function Preview({ draft }: { draft: string }) {
       <div class={s.previewHead}>
         <div>
           <h2 id="preview-title">Try it on a folder</h2>
-          <p class="lede">See what the text in the editor would do, before you save it. Nothing moves.</p>
+          <p class="lede">
+            {configure
+              ? "See what the text in the editor would do, before you save it. Nothing moves."
+              : "See what this config would do to a folder now. Nothing moves."}
+          </p>
         </div>
         <div class={s.controls}>
           <select
@@ -269,6 +312,11 @@ function Preview({ draft }: { draft: string }) {
           <pre>{outcome.error}</pre>
         </div>
       )}
+      {outcome && "result" in outcome && outcome.result.problems.length > 0 && (
+        <div class={`${s.error} ${s.boxed}`}>
+          <pre>{outcome.result.problems.map((p) => p.error).join("\n")}</pre>
+        </div>
+      )}
       {outcome &&
         "result" in outcome &&
         (outcome.result.groups.length ? (
@@ -293,12 +341,12 @@ function PreviewRow({ actions, folder }: { actions: Action[]; folder: string }) 
   const tags = addedTags(actions);
   const held = actions.some((a) => a.review);
   return (
-    <li class={`${r.item} ${r.single}`}>
+    <li class={s.row}>
       <div>
-        <div class={r.from}>{rel(first.from, folder, status.home)}</div>
-        <div class={r.to}>
+        <div class={s.from}>{rel(first.from, folder, status.home)}</div>
+        <div class={s.to}>
           {last?.kind === "trash" && (
-            <span class={r.trash}>
+            <span class={s.trash}>
               <Icon name="trash" />
               Move to Trash
             </span>
@@ -306,13 +354,13 @@ function PreviewRow({ actions, folder }: { actions: Action[]; folder: string }) 
           {last && last.kind !== "trash" && (
             <>
               <Icon name="arrow" />
-              <span class={r.dir}>{where(last.to ?? "", folder, dest, status.home)}</span>
+              <span class={s.dir}>{where(last.to ?? "", folder, dest, status.home)}</span>
             </>
           )}
           {tags.length > 0 && <Tags tags={tags} />}
         </div>
       </div>
-      <div class={r.meta}>
+      <div class={s.meta}>
         <Reasons text={first.reason} />
         {held && <span>The rename waits for review in auto mode</span>}
       </div>

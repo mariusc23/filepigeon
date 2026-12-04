@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +30,7 @@ const cookieName = "filepigeon_session"
 type Server struct {
 	Store  *state.Store
 	Config func() *config.Config
-	Reload func(ctx context.Context) error
+	Reload func() error
 	// Files is held during every change to files, so that the daemon and
 	// the API never move files at the same time.
 	Files *sync.Mutex
@@ -41,6 +44,8 @@ type Server struct {
 	Trigger func(folder string) bool
 	Detect  func(ctx context.Context) []config.Server
 	Preview func(ctx context.Context, data []byte, folder string, useModel bool) (core.Plan, error)
+
+	WebAccessOverride string
 
 	configMu sync.Mutex
 }
@@ -113,7 +118,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		c, err := r.Cookie(cookieName)
-		if err != nil || !s.validToken(c.Value) {
+		if err != nil || !s.validSession(c.Value) {
 			writeError(w, http.StatusUnauthorized, errors.New("open the UI with `filepigeon open`"))
 			return
 		}
@@ -124,12 +129,68 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, errors.New("cross-origin request"))
 			return
 		}
+		level := s.webAccess()
+		if err := allowWeb(level, r); err != nil {
+			writeError(w, http.StatusForbidden, err)
+			return
+		}
+		if level != config.AccessFull {
+			r = r.WithContext(context.WithValue(r.Context(), limitedKey{}, true))
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
+func (s *Server) webAccess() string {
+	if s.WebAccessOverride != "" {
+		return s.WebAccessOverride
+	}
+	return s.Config().Web.Level()
+}
+
+// limitedKey marks a browser request below full access. Such a request must
+// not choose the config that the server uses, because the config names the
+// folders to read and the URLs and API keys to send them to.
+type limitedKey struct{}
+
+func limited(r *http.Request) bool {
+	v, _ := r.Context().Value(limitedKey{}).(bool)
+	return v
+}
+
+var reviewWrites = []string{"/api/folders/run", "/api/pause", "/api/resume", "/api/queue/approve", "/api/queue/reject"}
+
+func allowWeb(level string, r *http.Request) error {
+	p := r.URL.Path
+	switch {
+	case r.Method == http.MethodGet, level == config.AccessFull, p == "/api/preview":
+		return nil
+	case level == config.AccessReview:
+		undo := strings.HasPrefix(p, "/api/history/") && strings.HasSuffix(p, "/undo")
+		if undo || slices.Contains(reviewWrites, p) {
+			return nil
+		}
+		return errors.New("the web UI can only review, undo, run and pause (web access: review)")
+	}
+	return errors.New("the web UI is read-only (web access: read)")
+}
+
 func (s *Server) validToken(t string) bool {
 	return subtle.ConstantTimeCompare([]byte(t), []byte(s.Token)) == 1
+}
+
+// sessionValue is the cookie value. It is not the token: other servers on
+// localhost get the cookie too, and the token as a bearer token has no web
+// access limit. The value comes from the token, so a session stays valid
+// when serve restarts.
+func (s *Server) sessionValue() string {
+	mac := hmac.New(sha256.New, []byte(s.Token))
+	mac.Write([]byte("filepigeon web session"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) validSession(v string) bool {
+	return subtle.ConstantTimeCompare([]byte(v), []byte(s.sessionValue())) == 1
 }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +200,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
-		Value:    s.Token,
+		Value:    s.sessionValue(),
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
@@ -154,6 +215,9 @@ type folderStatus struct {
 	Schedule  string    `json:"schedule,omitempty"`
 	Copy      bool      `json:"copy,omitempty"`
 	Provider  string    `json:"provider,omitempty"`
+	Rules     []string  `json:"rules"`
+	Rename    string    `json:"rename,omitempty"`
+	Recursive bool      `json:"recursive,omitempty"`
 	Paused    bool      `json:"paused"`
 	LastRun   time.Time `json:"last_run"`
 	LastError string    `json:"last_error,omitempty"`
@@ -182,11 +246,14 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		}
 		folders = append(folders, folderStatus{
 			Path: f.Path, Dest: f.Dest, Mode: f.Mode, Schedule: f.Schedule, Copy: f.Copy, Provider: f.Provider,
+			Rules: append([]string{}, f.Rules...), Rename: f.Rename, Recursive: f.Recursive,
 			Paused: st.Paused || all.Paused, LastRun: st.LastRun, LastError: st.LastError, Applied: st.Applied, Queued: len(items),
 		})
 	}
 	home, _ := os.UserHomeDir()
-	writeJSON(w, map[string]any{"paused_all": all.Paused, "config": cfg.Path, "home": home, "folders": folders})
+	writeJSON(w, map[string]any{
+		"paused_all": all.Paused, "config": cfg.Path, "home": home, "folders": folders, "web_access": s.webAccess(),
+	})
 }
 
 type folderRequest struct {
@@ -274,6 +341,10 @@ func (s *Server) items(w http.ResponseWriter, r *http.Request) ([]state.QueueIte
 		it, err := s.Store.QueueItem(id)
 		if err != nil {
 			writeError(w, statusFor(err), err)
+			return nil, nil, false
+		}
+		if it.Status == state.StatusRejected {
+			writeError(w, http.StatusConflict, fmt.Errorf("queue item %d was rejected", id))
 			return nil, nil, false
 		}
 		items = append(items, it)

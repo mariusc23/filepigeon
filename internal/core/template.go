@@ -116,6 +116,9 @@ func (t Template) Render(v Values) (string, bool) {
 	return b.String(), true
 }
 
+// cleanValue makes a value safe to put in a path. Values come from the model,
+// which reads file contents, so a value must not become "..", "~" or a
+// hidden name.
 func cleanValue(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -126,18 +129,24 @@ func cleanValue(s string) string {
 		}
 		return r
 	}, s)
-	return strings.Join(strings.Fields(s), " ")
+	return strings.TrimLeft(strings.Join(strings.Fields(s), " "), ".~ ")
 }
 
 const maxNameBytes = 200
 
-func cleanName(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	for len(s) > maxNameBytes {
-		_, size := utf8.DecodeLastRuneInString(s)
-		s = s[:len(s)-size]
+// cleanName shortens the stem, not the extension, so that the file keeps its
+// type.
+func cleanName(stem, ext string) (string, bool) {
+	stem = strings.TrimSpace(stem)
+	for len(stem)+len(ext) > maxNameBytes && stem != "" {
+		_, size := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-size]
 	}
-	return pathElem(strings.TrimSpace(s))
+	stem = strings.TrimSpace(stem)
+	if stem == "" {
+		return "", false
+	}
+	return pathElem(stem + ext)
 }
 
 func pathElem(s string) (string, bool) {

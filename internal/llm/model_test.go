@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,5 +152,22 @@ func TestCachedMissesWhenAFileTypeGetsAnExtractor(t *testing.T) {
 	cached.Ask(context.Background(), f, true, nil)
 	if srv.requests.Load() != 2 || !strings.Contains(srv.lastBody.Load().(string), "invoice total 42") {
 		t.Fatalf("metadata-only answer was reused after text became available: requests=%d", srv.requests.Load())
+	}
+}
+
+func TestChatJSONMarksServerWideErrorsAsModelUnavailable(t *testing.T) {
+	for code, down := range map[int]bool{400: false, 401: true, 404: true, 500: true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "no", code)
+		}))
+		err := (&Client{BaseURL: srv.URL}).ChatJSON(context.Background(), "", "", "x", map[string]any{}, &struct{}{})
+		srv.Close()
+		if err == nil || errors.Is(err, core.ErrModelUnavailable) != down {
+			t.Errorf("status %d: %v", code, err)
+		}
+	}
+	err := (&Client{BaseURL: "http://127.0.0.1:1"}).ChatJSON(context.Background(), "", "", "x", map[string]any{}, &struct{}{})
+	if !errors.Is(err, core.ErrModelUnavailable) {
+		t.Errorf("no server: %v", err)
 	}
 }

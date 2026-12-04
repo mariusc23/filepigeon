@@ -29,7 +29,11 @@ var errLocked = errors.New("locked")
 // lockDaemon makes sure that one daemon at most runs on a state database. The
 // kernel drops the lock when the process ends, so a crash leaves no stale lock.
 func (a *app) lockDaemon() (func(), error) {
-	unlock, err := lockFile(filepath.Join(filepath.Dir(a.statePath), "daemon.lock"))
+	dir := filepath.Dir(a.statePath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	unlock, err := lockFile(filepath.Join(dir, "daemon.lock"))
 	if errors.Is(err, errLocked) {
 		where := "another filepigeon serve or watch"
 		if info, err := a.readDaemonInfo(); err == nil {

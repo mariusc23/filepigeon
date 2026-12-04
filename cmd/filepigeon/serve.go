@@ -30,6 +30,10 @@ type serveRuntime struct {
 	opts  daemonOptions
 	hub   *server.Hub
 	fatal chan error
+	// life is the context of serve itself. Each daemon runs under it, never
+	// under the context of the request that caused a reload, because that
+	// context ends when the request ends.
+	life context.Context
 
 	mu      sync.Mutex
 	cfg     *config.Config
@@ -53,8 +57,8 @@ func (r *serveRuntime) Trigger(path string) bool {
 
 // Reload reads the config file and restarts the daemon when the content
 // changed. An invalid config leaves the running daemon as it is.
-func (r *serveRuntime) Reload(ctx context.Context) error {
-	err := r.load(ctx)
+func (r *serveRuntime) Reload() error {
+	err := r.load()
 	if err == nil || errors.Is(err, errUnchanged) {
 		return nil
 	}
@@ -66,7 +70,7 @@ func (r *serveRuntime) Reload(ctx context.Context) error {
 
 var errUnchanged = errors.New("config did not change")
 
-func (r *serveRuntime) load(ctx context.Context) error {
+func (r *serveRuntime) load() error {
 	path := r.app.configFile()
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -96,18 +100,18 @@ func (r *serveRuntime) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.start(ctx, cfg, version, d)
+	r.start(cfg, version, d)
 	r.hub.Publish(server.Event{Type: "config", Data: map[string]any{"version": version}})
 	return nil
 }
 
-func (r *serveRuntime) start(ctx context.Context, cfg *config.Config, version string, d *daemon.Daemon) {
+func (r *serveRuntime) start(cfg *config.Config, version string, d *daemon.Daemon) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stop != nil {
 		r.stop()
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(r.life)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -194,7 +198,7 @@ func (r *serveRuntime) watchConfig(ctx context.Context) error {
 			slog.Warn("config watch", "err", err)
 		case <-timer:
 			timer = nil
-			r.Reload(ctx)
+			r.Reload()
 		}
 	}
 }
@@ -225,8 +229,8 @@ func (a *app) runDaemon(ctx context.Context, addr string, dirs []string, ff *fol
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	rt := &serveRuntime{app: a, store: store, dirs: dirs, ff: ff, opts: o, hub: hub, fatal: make(chan error, 1)}
-	if err := rt.load(ctx); err != nil {
+	rt := &serveRuntime{app: a, store: store, dirs: dirs, ff: ff, opts: o, hub: hub, fatal: make(chan error, 1), life: ctx}
+	if err := rt.load(); err != nil {
 		return err
 	}
 	defer rt.Stop()
@@ -246,6 +250,8 @@ func (a *app) runDaemon(ctx context.Context, addr string, dirs []string, ff *fol
 		Hub:     hub,
 		Trigger: rt.Trigger,
 		Preview: rt.Preview,
+
+		WebAccessOverride: o.webAccess,
 		Detect: func(ctx context.Context) []config.Server {
 			return config.Detect(ctx, config.LocalServers)
 		},

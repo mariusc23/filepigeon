@@ -20,12 +20,34 @@ const (
 	ModeAuto   = "auto"
 )
 
+// These levels limit only the browser session. A request that sends the token
+// as a bearer token, as the CLI does, can do all actions.
+const (
+	AccessFull   = "full"
+	AccessReview = "review"
+	AccessRead   = "read"
+)
+
+var AccessLevels = []string{AccessFull, AccessReview, AccessRead}
+
 type Config struct {
 	Path       string              `yaml:"-"`
 	Providers  map[string]Provider `yaml:"providers"`
 	Categories Categories          `yaml:"categories"`
 	Folders    []Folder            `yaml:"folders"`
 	Rules      map[string]Rule     `yaml:"rules"`
+	Web        Web                 `yaml:"web"`
+}
+
+type Web struct {
+	Access string `yaml:"access"`
+}
+
+func (w Web) Level() string {
+	if w.Access == "" {
+		return AccessFull
+	}
+	return w.Access
 }
 
 type Provider struct {
@@ -147,6 +169,9 @@ func (c *Config) Validate() error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
+	if c.Web.Access != "" && !slices.Contains(AccessLevels, c.Web.Access) {
+		fail("web: access must be one of %s", strings.Join(AccessLevels, ", "))
+	}
 	for name, p := range c.Providers {
 		if p.URL == "" || p.Model == "" {
 			fail("provider %s: url and model are required", name)

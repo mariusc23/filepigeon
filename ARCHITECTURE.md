@@ -48,10 +48,13 @@ scan ─▶ extract ─▶ classify (rules, then LLM) ─▶ Plan ─▶ review 
    which is a list of moves. The CLI prints it, the web UI shows it as a
    review queue, and auto mode applies it.
 2. **Apply never overwrites.** If a target exists, the action fails. The
-   planner picks a free name (`name (2).ext`) before that.
+   planner picks a free name (`name (2).ext`) before that. A file that has
+   a free name already keeps it, so a second run plans nothing.
 3. **Every apply is journaled.** Each action is recorded in SQLite right after
-   it succeeds. `undo` reverses the last plan that is not undone yet, one
-   action at a time, so an interrupted undo can run again.
+   it succeeds. `undo` reverses the last plan that is not undone yet, or the
+   plan that `undo <plan-id>` names, one action at a time, so an interrupted
+   undo can run again. When one file cannot go back, undo continues with
+   the other files, but not with the earlier steps of that file.
 4. **Rules come first.** Small local models are inconsistent. Extension and
    metadata rules decide what they can. The LLM only gets the rest, and it
    must answer from a fixed category list. A rule can also match on the
@@ -102,9 +105,16 @@ The CLI and the daemon share the SQLite state:
 - **Review queue.** A run applies what may run without review (`auto`
   folders, except held renames) and syncs the rest into the `queue` table:
   one row for each file, keyed by its path. A new scan updates the row
-  instead of adding one. A row goes away when its file goes away or no
-  longer gets an action. A rejected file stays out until its size or mtime
-  changes. `review approve` applies the chosen rows as one plan, so `undo`
+  instead of adding one. When the actions do something else (a new reason
+  alone does not count), the row gets a new ID, so an approval of the old
+  actions fails instead of applying the new ones. A
+  row goes away when its file goes away or no longer gets an action. A
+  rejected file stays out until its size or mtime changes.
+- **Planning errors.** An error about one file, such as a bad model answer,
+  skips that file and goes into the plan's `problems` and the folder's last
+  error. The other files still get planned. An error that every file would
+  get (the model server is down, or answers 401, 404, 429 or 5xx) stops the
+  plan. `review approve` applies the chosen rows as one plan, so `undo`
   reverses them together.
 - **Pause.** `pause` and `resume` write a flag in the `folders` table. The
   daemon reads it before each run and polls it every 5 seconds to restart
@@ -126,10 +136,23 @@ The CLI and the daemon share the SQLite state:
   database (mode 0600). `filepigeon open` opens the UI with the token in the
   URL fragment, which the browser does not send to the server. The page
   trades it for an `HttpOnly`, `SameSite=Strict` cookie, then removes it
-  from the address bar. Scripts can send it as a bearer token instead.
+  from the address bar. Scripts can send it as a bearer token instead. The
+  cookie value is an HMAC of the token, not the token, and the API does not
+  accept it as a bearer token. Thus a cookie that leaks to another local
+  server does not give full access.
 - **Other local pages.** `SameSite` does not separate ports, so a page on
   another local port could send the cookie. The API refuses a cookie request
   that is not a GET unless `Origin` is the API's own origin.
+- **Web access.** `web.access` (or `serve --web-access`, which wins) limits
+  what the cookie session may change: `full`, `review` or `read`. `review`
+  allows only approve, reject, undo of one plan, run, pause and resume.
+  `read` allows only GET and `/api/preview`. Below `full`, a preview uses the
+  saved config and ignores the YAML in the request, because a config can
+  name any folder and send its files to any model server. The bearer token
+  is not limited, so the CLI keeps working. The limit is in the API, so a
+  browser cannot get around it by calling the API directly, and it cannot
+  raise its own level, because `review` and `read` block config writes.
+  `/api/status` reports the level, and the UI hides what it cannot do.
 - **DNS rebinding.** On a loopback address, the server refuses requests whose
   `Host` is not a loopback name with the right port.
 - **Live updates.** `/api/events` is a server-sent event stream. The daemon

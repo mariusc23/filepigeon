@@ -101,3 +101,9 @@ rules:
   # finance:
   #   match: { category: Finance, type: pdf }
   #   action: { move: "~/Documents/Finance/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }
+
+# What the web UI may change. full: everything. review: the queue, undo, run and pause,
+# but not this file. read: nothing. `filepigeon serve --web-access` overrides it.
+# The CLI is not limited.
+# web:
+#   access: full

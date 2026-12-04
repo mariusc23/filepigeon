@@ -37,12 +37,31 @@ type Action struct {
 	Tags []string `json:"tags,omitempty"`
 }
 
+// ErrModelUnavailable means that the model cannot answer for any file, for
+// example because the server is down or the API key is wrong. A plan stops at
+// this error. It does not stop at an error that is about one file.
+var ErrModelUnavailable = errors.New("model unavailable")
+
 type Plan struct {
 	ID            string    `json:"id"`
 	Created       time.Time `json:"created"`
 	Actions       []Action  `json:"actions"`
 	Skipped       []string  `json:"skipped,omitempty"`
 	AlreadyCopied []string  `json:"already_copied,omitempty"`
+	Problems      []Problem `json:"problems,omitempty"`
+}
+
+type Problem struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+func (p Plan) Err() error {
+	errs := make([]error, len(p.Problems))
+	for i, pr := range p.Problems {
+		errs[i] = errors.New(pr.Error)
+	}
+	return errors.Join(errs...)
 }
 
 func (p Plan) Auto() Plan {
@@ -223,7 +242,7 @@ func (p Planner) Decide(ctx context.Context, f File) (Decision, error) {
 	}
 	if !rename.IsZero() {
 		if stem, ok := rename.Render(values); ok {
-			if name, ok := cleanName(stem + filepath.Ext(f.Path)); ok {
+			if name, ok := cleanName(stem, filepath.Ext(f.Path)); ok {
 				d.Name = name
 			}
 		}
@@ -300,12 +319,22 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 	}
 	taken := map[string]bool{}
 	hashes := map[string]bool{}
+	fatal := func(f File, err error) bool {
+		if ctx.Err() != nil || errors.Is(err, ErrModelUnavailable) {
+			return true
+		}
+		plan.Problems = append(plan.Problems, Problem{Path: f.Path, Error: err.Error()})
+		return false
+	}
 	for _, f := range files {
 		var hash string
 		if p.Copy {
 			done, h, err := p.copiedBefore(f, hashes)
 			if err != nil {
-				return Plan{}, err
+				if fatal(f, err) {
+					return Plan{}, err
+				}
+				continue
 			}
 			if done {
 				plan.AlreadyCopied = append(plan.AlreadyCopied, f.Path)
@@ -315,7 +344,10 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 		}
 		d, err := p.Decide(ctx, f)
 		if err != nil {
-			return Plan{}, err
+			if fatal(f, err) {
+				return Plan{}, err
+			}
+			continue
 		}
 		if d.Trash && !p.Copy {
 			plan.Actions = append(plan.Actions, Action{Kind: KindTrash, From: f.Path, Reason: d.Reason})
@@ -353,18 +385,22 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 		renamed := name != f.Name()
 		holdRename := renamed && !p.AutoRename
 		if holdRename && dir != srcDir {
-			first.To = freePath(filepath.Join(dir, f.Name()), taken)
+			first.To = freePath(filepath.Join(dir, f.Name()), f.Path, taken)
 			taken[first.To] = true
-			final := freePath(filepath.Join(dir, name), taken)
+			final := freePath(filepath.Join(dir, name), f.Path, taken)
 			taken[final] = true
 			plan.Actions = append(plan.Actions, first)
 			tag(first.To)
 			plan.Actions = append(plan.Actions, Action{Kind: KindMove, From: first.To, To: final, Reason: d.Reason, Review: true})
 			continue
 		}
-		first.To = freePath(filepath.Join(dir, name), taken)
-		first.Review = holdRename
+		first.To = freePath(filepath.Join(dir, name), f.Path, taken)
 		taken[first.To] = true
+		if first.To == f.Path {
+			tag(f.Path)
+			continue
+		}
+		first.Review = holdRename
 		plan.Actions = append(plan.Actions, first)
 		tag(first.To)
 	}
@@ -386,13 +422,20 @@ func (p Planner) copiedBefore(f File, seen map[string]bool) (bool, string, error
 	return done, hash, err
 }
 
-func freePath(path string, taken map[string]bool) string {
+// The file at self does not make a path in use. Thus a file that has a
+// numbered name already keeps it, and a second run plans nothing.
+func freePath(path, self string, taken map[string]bool) string {
 	ext := filepath.Ext(path)
 	stem := strings.TrimSuffix(path, ext)
+	selfInfo, selfErr := os.Lstat(self)
 	candidate := path
 	for n := 2; ; n++ {
 		if !taken[candidate] {
-			if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			info, err := os.Lstat(candidate)
+			if errors.Is(err, os.ErrNotExist) {
+				return candidate
+			}
+			if err == nil && selfErr == nil && os.SameFile(info, selfInfo) {
 				return candidate
 			}
 		}

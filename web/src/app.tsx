@@ -45,7 +45,13 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 function App() {
   const [[name, arg], setRoute] = useState(route);
-  const [status, setStatus] = useState<Status>({ home: "", config: "", paused_all: false, folders: [] });
+  const [status, setStatus] = useState<Status>({
+    home: "",
+    config: "",
+    paused_all: false,
+    folders: [],
+    web_access: "full",
+  });
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [tick, setTick] = useState(0);
   const [configTick, setConfigTick] = useState(0);
@@ -202,10 +208,16 @@ function App() {
             >
               {live ? "Live" : "Offline"}
             </span>
-            <button type="button" class="small" onClick={pauseAll} disabled={signedOut}>
-              <Icon name={status.paused_all ? "play" : "pause"} />
-              {status.paused_all ? "Resume all" : "Pause all"}
-            </button>
+            {status.web_access === "read" ? (
+              <span class="badge" title="The web UI cannot change anything. Use the CLI to make changes.">
+                Read only
+              </span>
+            ) : (
+              <button type="button" class="small" onClick={pauseAll} disabled={signedOut}>
+                <Icon name={status.paused_all ? "play" : "pause"} />
+                {status.paused_all ? "Resume all" : "Pause all"}
+              </button>
+            )}
           </div>
         </nav>
         <main class={s.main} ref={main} tabIndex={-1} aria-live="polite">

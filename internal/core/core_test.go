@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -106,6 +107,15 @@ func TestTemplateRendersFieldsDatesAndCleansValues(t *testing.T) {
 	}
 	if _, ok := tpl.Render(Values{"date": "last week", "vendor": "X", "doc_type": "Y"}); ok {
 		t.Fatal("render succeeded with a bad date")
+	}
+	dir := MustTemplate("Bills/{vendor}")
+	for _, v := range []string{"..", "~", " . . ", "~/x"} {
+		if got, ok := dir.Render(Values{"vendor": v}); ok && (strings.Contains(got, "..") || strings.Contains(got, "~")) {
+			t.Errorf("vendor %q rendered %q", v, got)
+		}
+	}
+	if got, _ := dir.Render(Values{"vendor": ".hidden"}); got != "Bills/hidden" {
+		t.Errorf("vendor .hidden rendered %q", got)
 	}
 	for _, bad := range []string{"{name", "name}", "{}", "{a b}"} {
 		if _, err := ParseTemplate(bad); err == nil {
@@ -235,6 +245,83 @@ func TestBuildPicksFreeNamesAndSkipsUnsafeOrUnknown(t *testing.T) {
 	}
 }
 
+func TestRenameInPlaceSettlesAfterOneRun(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, filepath.Join(dir, "scan1.pdf"))
+	touch(t, filepath.Join(dir, "scan2.pdf"))
+	p := Planner{Dest: dir, AutoRename: true, Rules: []Rule{
+		extRule("pdfs", ".pdf", Rule{Rename: MustTemplate("Comcast")}),
+	}}
+	build := func() Plan {
+		files, _, _ := Scan(dir, ScanOptions{})
+		plan, err := p.Build(context.Background(), files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	if _, err := Apply(build(), &memJournal{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	files, _, _ := Scan(dir, ScanOptions{})
+	if got, want := names(files), []string{"Comcast (2).pdf", "Comcast.pdf"}; !slices.Equal(got, want) {
+		t.Fatalf("after the first run %v, want %v", got, want)
+	}
+	if plan := build(); len(plan.Actions) != 0 {
+		t.Fatalf("second run %+v, want no actions", plan.Actions)
+	}
+}
+
+func TestLongRenameKeepsTheExtension(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, filepath.Join(dir, "scan.pdf"))
+	files, _, _ := Scan(dir, ScanOptions{})
+	p := Planner{Dest: dir, AutoRename: true, Rules: []Rule{
+		extRule("pdfs", ".pdf", Rule{Rename: MustTemplate(strings.Repeat("é", 150))}),
+	}}
+	plan, err := p.Build(context.Background(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Base(plan.Actions[0].To)
+	if !strings.HasSuffix(name, "é.pdf") || len(name) > maxNameBytes {
+		t.Fatalf("name %q (%d bytes)", name, len(name))
+	}
+}
+
+type pickyModel struct{ fail map[string]error }
+
+func (m pickyModel) Ask(_ context.Context, f File, _ bool, _ []string) (Answer, error) {
+	if err := m.fail[f.Name()]; err != nil {
+		return Answer{}, err
+	}
+	return Answer{Category: "Docs"}, nil
+}
+
+func TestBuildSkipsAFileTheModelFailsOnButStopsWhenTheModelIsDown(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, filepath.Join(dir, "a.pdf"))
+	touch(t, filepath.Join(dir, "b.pdf"))
+	files, _, _ := Scan(dir, ScanOptions{})
+	p := Planner{Dest: dir, Model: pickyModel{map[string]error{"a.pdf": errors.New("bad answer")}}}
+
+	plan, err := p.Build(context.Background(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Actions) != 1 || filepath.Base(plan.Actions[0].From) != "b.pdf" {
+		t.Fatalf("actions %+v, want only b.pdf", plan.Actions)
+	}
+	if len(plan.Problems) != 1 || filepath.Base(plan.Problems[0].Path) != "a.pdf" || plan.Err() == nil {
+		t.Fatalf("problems %+v", plan.Problems)
+	}
+
+	p.Model = pickyModel{map[string]error{"a.pdf": fmt.Errorf("%w: connection refused", ErrModelUnavailable)}}
+	if _, err := p.Build(context.Background(), files); !errors.Is(err, ErrModelUnavailable) {
+		t.Fatalf("build with the model down: %v", err)
+	}
+}
+
 type memJournal struct {
 	entries  []JournalEntry
 	reverted map[int64]bool
@@ -341,6 +428,33 @@ func TestUndoResumesAfterPartialRestore(t *testing.T) {
 	}
 	if !exists(a) || !exists(b) {
 		t.Fatal("files were not restored")
+	}
+}
+
+func TestUndoGoesPastAMissingFileButNotAlongItsChain(t *testing.T) {
+	dir := t.TempDir()
+	a, c := filepath.Join(dir, "a.pdf"), filepath.Join(dir, "c.pdf")
+	mid, final := filepath.Join(dir, "Docs", "a.pdf"), filepath.Join(dir, "Docs", "Comcast.pdf")
+	touch(t, a)
+	touch(t, c)
+	j := &memJournal{}
+	plan := Plan{ID: "p1", Actions: []Action{
+		{Kind: KindMove, From: a, To: mid},
+		{Kind: KindMove, From: mid, To: final},
+		{Kind: KindMove, From: c, To: filepath.Join(dir, "Docs", "c.pdf")},
+	}}
+	if _, err := Apply(plan, j, nil); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(final)
+	touch(t, mid)
+
+	_, n, err := Undo(j, nil)
+	if n != 1 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("undo: %d, %v", n, err)
+	}
+	if !exists(c) || exists(a) || !exists(mid) {
+		t.Fatalf("c restored %v, a restored %v, mid kept %v", exists(c), exists(a), exists(mid))
 	}
 }
 

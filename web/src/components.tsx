@@ -7,7 +7,7 @@ export function Tags({ tags }: { tags: string[] }) {
     <>
       {tags.map((t) => (
         <span key={t} class="tag">
-          {t}
+          <span>{t}</span>
         </span>
       ))}
     </>
@@ -61,9 +61,14 @@ export function Reasons({ text }: { text?: string }) {
             {w.name}
           </a>
         ) : (
-          <span key={w.name} class="chip" title={w.cached ? `${w.name}, answer from the cache` : w.name}>
+          <span
+            key={w.name}
+            class="chip"
+            role="img"
+            aria-label={`Model ${w.name}`}
+            title={w.cached ? `Model ${w.name}, answer from the cache` : `Model ${w.name}`}
+          >
             <Icon name="models" />
-            {w.name.slice(w.name.lastIndexOf("/") + 1)}
           </span>
         ),
       )}

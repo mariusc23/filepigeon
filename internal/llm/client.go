@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/mariusc23/filepigeon/internal/core"
 )
 
 type Client struct {
@@ -53,12 +55,16 @@ func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, 
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", core.ErrModelUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("llm: %s: %s", resp.Status, bytes.TrimSpace(msg))
+		err := fmt.Errorf("llm: %s: %s", resp.Status, bytes.TrimSpace(msg))
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
+			return err
+		}
+		return fmt.Errorf("%w: %w", core.ErrModelUnavailable, err)
 	}
 	var parsed struct {
 		Choices []struct {

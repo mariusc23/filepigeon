@@ -1,13 +1,14 @@
 import { useEffect, useState } from "preact/hooks";
 import { api, type ConfigFile, type Detected, type EditResult, type Providers } from "../api";
 import { Empty, PageHeader } from "../components";
-import { useApp, useTilde } from "../context";
+import { useApp, useCan, useTilde } from "../context";
 import s from "./models.module.css";
 
 const serverNames: Record<string, string> = { lmstudio: "LM Studio", ollama: "Ollama" };
 
 export function Models() {
   const { status, configTick, reload, toast, fail } = useApp();
+  const { configure } = useCan();
   const tilde = useTilde();
   const [providers, setProviders] = useState<Providers | null>(null);
 
@@ -103,7 +104,7 @@ export function Models() {
                     <span>{d.URL}</span>
                   )}
                 </span>
-                {d.Found && !inConfig ? (
+                {d.Found && !inConfig && configure ? (
                   <button type="button" class="small" onClick={() => add(d)}>
                     Add to config
                   </button>

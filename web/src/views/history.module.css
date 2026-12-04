@@ -7,7 +7,7 @@
   cursor: pointer;
   list-style: none;
   &::-webkit-details-marker { display: none; }
-  &:hover { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+  &:hover { background: var(--row-hover); }
   & > svg { color: var(--subtle); transition: transform 120ms; }
 }
 .plan[open] > summary > svg { transform: rotate(90deg); }

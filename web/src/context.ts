@@ -21,6 +21,11 @@ export function useApp(): App {
   return app;
 }
 
+export function useCan(): { act: boolean; configure: boolean } {
+  const { status } = useApp();
+  return { act: status.web_access !== "read", configure: status.web_access === "full" };
+}
+
 export function useTilde(): (p: string) => string {
   const { status } = useApp();
   return (p) => tilde(p, status.home);

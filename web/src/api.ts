@@ -27,6 +27,9 @@ export interface FolderStatus {
   schedule?: string;
   copy?: boolean;
   provider?: string;
+  rules: string[];
+  rename?: string;
+  recursive?: boolean;
   paused: boolean;
   last_run: string;
   last_error?: string;
@@ -34,11 +37,14 @@ export interface FolderStatus {
   queued: number;
 }
 
+export type WebAccess = "full" | "review" | "read";
+
 export interface Status {
   home: string;
   config: string;
   paused_all: boolean;
   folders: FolderStatus[];
+  web_access: WebAccess;
 }
 
 export interface PlanSummary {
@@ -90,6 +96,7 @@ export interface EditResult {
 export interface PreviewResult {
   groups: Action[][];
   skipped: string[];
+  problems: { path: string; error: string }[];
 }
 
 export interface ApproveResult {

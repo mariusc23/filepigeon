@@ -45,7 +45,9 @@ func stat(path string) (signature, bool) {
 // SyncQueue makes the queue of folder match the latest plan. scanned holds the
 // files that the scan saw. Each group holds the actions for one file, and the
 // first action starts at that file. A rejected file stays out of the queue
-// until it changes. It returns the number of items that are new or changed.
+// until it changes. An item gets a new ID when its actions do something else,
+// so that a decision about the old actions cannot apply the new ones. It returns the
+// number of items that are new or changed.
 func (s *Store) SyncQueue(folder string, scanned []string, groups [][]core.Action) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -58,8 +60,12 @@ func (s *Store) SyncQueue(folder string, scanned []string, groups [][]core.Actio
 		seen[p] = true
 	}
 	planned := map[string][]core.Action{}
+	var order []string
 	for _, g := range groups {
 		if len(g) > 0 {
+			if _, dup := planned[g[0].From]; !dup {
+				order = append(order, g[0].From)
+			}
 			planned[g[0].From] = g
 		}
 	}
@@ -105,7 +111,8 @@ func (s *Store) SyncQueue(folder string, scanned []string, groups [][]core.Actio
 
 	changed := 0
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for path, actions := range planned {
+	for _, path := range order {
+		actions := planned[path]
 		sig, ok := stat(path)
 		if !ok {
 			continue
@@ -120,6 +127,10 @@ func (s *Store) SyncQueue(folder string, scanned []string, groups [][]core.Actio
 			continue
 		case found && r.status == StatusPending && r.actions == string(data) && r.sig == sig:
 			continue
+		case found && effect(r.actions) != effect(string(data)):
+			if _, err := tx.Exec(`DELETE FROM queue WHERE id = ?`, r.id); err != nil {
+				return 0, err
+			}
 		}
 		_, err = tx.Exec(`
 			INSERT INTO queue (folder, path, size, mtime, actions, status, error, updated) VALUES (?, ?, ?, ?, ?, ?, '', ?)
@@ -132,6 +143,20 @@ func (s *Store) SyncQueue(folder string, scanned []string, groups [][]core.Actio
 		changed++
 	}
 	return changed, tx.Commit()
+}
+
+// effect ignores the reasons, because a reason can change while the files get
+// the same changes, for example when the model answer comes from the cache.
+func effect(actions string) string {
+	var list []core.Action
+	if json.Unmarshal([]byte(actions), &list) != nil {
+		return actions
+	}
+	for i := range list {
+		list[i].Reason = ""
+	}
+	data, _ := json.Marshal(list)
+	return string(data)
 }
 
 // Queue returns the items that wait for a decision, oldest first. An empty

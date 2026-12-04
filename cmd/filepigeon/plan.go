@@ -157,7 +157,7 @@ func printPlan(w io.Writer, folder config.Folder, p core.Plan) {
 		}
 	}
 	tw.Flush()
-	if len(p.Actions) == 0 && len(p.Skipped) == 0 && len(p.AlreadyCopied) == 0 {
+	if len(p.Actions) == 0 && len(p.Skipped) == 0 && len(p.AlreadyCopied) == 0 && len(p.Problems) == 0 {
 		fmt.Fprintln(w, "  nothing to do")
 	}
 	if n := len(p.AlreadyCopied); n > 0 {
@@ -165,6 +165,9 @@ func printPlan(w io.Writer, folder config.Folder, p core.Plan) {
 	}
 	if n := len(p.Skipped); n > 0 {
 		fmt.Fprintf(w, "  %d file(s) left alone: no rule or category\n", n)
+	}
+	for _, pr := range p.Problems {
+		fmt.Fprintf(w, "  could not plan %s: %s\n", rel(pr.Path), pr.Error)
 	}
 	if n := p.ReviewCount(); n > 0 {
 		fmt.Fprintf(w, "  %d action(s) need review: `serve` and `watch` queue them for `filepigeon review`, or use `plan -o plan.json` and `apply plan.json`\n", n)

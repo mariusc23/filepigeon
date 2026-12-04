@@ -97,6 +97,20 @@ func TestValidateRejectsExtensionsWithoutKnownCategories(t *testing.T) {
 	}
 }
 
+func TestWebAccessDefaultsToFullAndRejectsUnknownLevels(t *testing.T) {
+	cfg, err := Load(writeConfig(t, ""))
+	if err != nil || cfg.Web.Level() != AccessFull {
+		t.Fatalf("empty config: %v %q", err, cfg.Web.Level())
+	}
+	cfg, err = Load(writeConfig(t, "web:\n  access: admin\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "web: access must be one of full, review, read") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestLoadAcceptsEmptyAndCommentOnlyFiles(t *testing.T) {
 	for _, body := range []string{"", "# nothing yet\n"} {
 		cfg, err := Load(writeConfig(t, body))

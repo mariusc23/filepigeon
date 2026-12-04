@@ -129,7 +129,7 @@ func (s *Server) editConfig(w http.ResponseWriter, r *http.Request, version stri
 	}
 	resp := map[string]string{"version": config.Version(out)}
 	if s.Reload != nil {
-		if err := s.Reload(r.Context()); err != nil {
+		if err := s.Reload(); err != nil {
 			resp["reload_error"] = err.Error()
 		}
 	}
@@ -151,7 +151,16 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, errors.New("preview is not available"))
 		return
 	}
-	plan, err := s.Preview(r.Context(), []byte(req.YAML), req.Folder, req.Model)
+	data := []byte(req.YAML)
+	if limited(r) {
+		saved, err := os.ReadFile(s.Config().Path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		data = saved
+	}
+	plan, err := s.Preview(r.Context(), data, req.Folder, req.Model)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)
 		return
@@ -160,5 +169,6 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		"groups":         nonNil(plan.Groups()),
 		"skipped":        nonNil(plan.Skipped),
 		"already_copied": nonNil(plan.AlreadyCopied),
+		"problems":       nonNil(plan.Problems),
 	})
 }

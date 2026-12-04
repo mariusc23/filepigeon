@@ -28,6 +28,7 @@ func (t moveTrash) Restore(trashed, original string) error { return core.Move(tr
 
 type fixture struct {
 	srv     *httptest.Server
+	server  *Server
 	store   *state.Store
 	dir     string
 	cfgPath string
@@ -54,7 +55,7 @@ func newFixture(t *testing.T) *fixture {
 	s := &Server{
 		Store:  store,
 		Config: func() *config.Config { return cfg },
-		Reload: func(context.Context) error {
+		Reload: func() error {
 			next, err := config.Load(f.cfgPath)
 			if err == nil {
 				cfg = next
@@ -76,6 +77,7 @@ func newFixture(t *testing.T) *fixture {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	f.srv = srv
+	f.server = s
 	return f
 }
 
@@ -100,6 +102,14 @@ func (f *fixture) do(t *testing.T, method, path, body string, header map[string]
 
 var bearer = map[string]string{"Authorization": "Bearer secret"}
 
+func (f *fixture) cookie(kv ...string) map[string]string {
+	h := map[string]string{"Cookie": cookieName + "=" + f.server.sessionValue()}
+	for i := 0; i+1 < len(kv); i += 2 {
+		h[kv[i]] = kv[i+1]
+	}
+	return h
+}
+
 func TestAuthAndHostChecks(t *testing.T) {
 	f := newFixture(t)
 	host := strings.TrimPrefix(f.srv.URL, "http://")
@@ -114,15 +124,109 @@ func TestAuthAndHostChecks(t *testing.T) {
 		{"wrong token", "GET", "/api/queue", map[string]string{"Authorization": "Bearer nope"}, 401},
 		{"bearer token", "GET", "/api/queue", bearer, 200},
 		{"rebinding host", "GET", "/", map[string]string{"Host": "evil.example:" + strings.Split(host, ":")[1]}, 421},
-		{"cookie GET", "GET", "/api/queue", map[string]string{"Cookie": cookieName + "=secret"}, 200},
-		{"cookie POST without origin", "POST", "/api/pause", map[string]string{"Cookie": cookieName + "=secret"}, 403},
-		{"cookie POST from another port", "POST", "/api/pause", map[string]string{"Cookie": cookieName + "=secret", "Origin": "http://127.0.0.1:1"}, 403},
-		{"cookie POST same origin", "POST", "/api/pause", map[string]string{"Cookie": cookieName + "=secret", "Origin": "http://" + host}, 204},
+		{"cookie GET", "GET", "/api/queue", f.cookie(), 200},
+		{"cookie POST without origin", "POST", "/api/pause", f.cookie(), 403},
+		{"cookie POST from another port", "POST", "/api/pause", f.cookie("Origin", "http://127.0.0.1:1"), 403},
+		{"cookie POST same origin", "POST", "/api/pause", f.cookie("Origin", "http://"+host), 204},
 	}
 	for _, c := range cases {
 		if code, body := f.do(t, c.method, c.path, "", c.header); code != c.want {
 			t.Errorf("%s: %d %s", c.name, code, body)
 		}
+	}
+}
+
+func TestWebAccessLimitsTheCookieButNotTheToken(t *testing.T) {
+	f := newFixture(t)
+	browser := f.cookie("Origin", f.srv.URL)
+	type check struct {
+		method, path string
+		header       map[string]string
+		forbidden    bool
+	}
+	levels := map[string][]check{
+		config.AccessFull: {
+			{"PUT", "/api/config", browser, false},
+			{"POST", "/api/pause", browser, false},
+		},
+		config.AccessReview: {
+			{"PUT", "/api/config", browser, true},
+			{"POST", "/api/config/set", browser, true},
+			{"POST", "/api/config/providers", browser, true},
+			{"POST", "/api/pause", browser, false},
+			{"POST", "/api/queue/reject", browser, false},
+			{"POST", "/api/preview", browser, false},
+			{"PUT", "/api/config", bearer, false},
+		},
+		config.AccessRead: {
+			{"POST", "/api/pause", browser, true},
+			{"POST", "/api/queue/approve", browser, true},
+			{"POST", "/api/history/x/undo", browser, true},
+			{"POST", "/api/preview", browser, false},
+			{"GET", "/api/queue", browser, false},
+			{"POST", "/api/pause", bearer, false},
+		},
+	}
+	for level, checks := range levels {
+		f.server.WebAccessOverride = level
+		for _, c := range checks {
+			code, body := f.do(t, c.method, c.path, "{}", c.header)
+			if (code == http.StatusForbidden) != c.forbidden {
+				t.Errorf("%s: %s %s with %v: %d %s", level, c.method, c.path, c.header, code, body)
+			}
+		}
+		if _, body := f.do(t, "GET", "/api/status", "", browser); !strings.Contains(body, `"web_access":"`+level+`"`) {
+			t.Errorf("%s: status %s", level, body)
+		}
+	}
+}
+
+func TestWebAccessComesFromTheConfigUnlessTheFlagSetsIt(t *testing.T) {
+	f := newFixture(t)
+	body := "web:\n  access: read\nfolders:\n  - path: " + f.dir + "\n"
+	if err := os.WriteFile(f.cfgPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.server.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	browser := f.cookie("Origin", f.srv.URL)
+	if code, _ := f.do(t, "POST", "/api/pause", "{}", browser); code != http.StatusForbidden {
+		t.Errorf("config read: pause gave %d", code)
+	}
+	f.server.WebAccessOverride = config.AccessFull
+	if code, body := f.do(t, "POST", "/api/pause", "{}", browser); code != http.StatusNoContent {
+		t.Errorf("flag full: pause gave %d %s", code, body)
+	}
+}
+
+func TestPreviewUsesTheSavedConfigBelowFullAccess(t *testing.T) {
+	f := newFixture(t)
+	var got string
+	f.server.Preview = func(_ context.Context, data []byte, _ string, _ bool) (core.Plan, error) {
+		got = string(data)
+		return core.Plan{}, nil
+	}
+	saved, err := os.ReadFile(f.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := `{"yaml":"folders:\n  - path: /etc\n"}`
+	browser := f.cookie("Origin", f.srv.URL)
+	want := map[string]string{config.AccessFull: "folders:\n  - path: /etc\n", config.AccessReview: string(saved), config.AccessRead: string(saved)}
+	for level, yaml := range want {
+		f.server.WebAccessOverride = level
+		if code, body := f.do(t, "POST", "/api/preview", draft, browser); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", level, code, body)
+		}
+		if got != yaml {
+			t.Errorf("%s: preview got %q, want %q", level, got, yaml)
+		}
+	}
+	f.server.WebAccessOverride = config.AccessRead
+	f.do(t, "POST", "/api/preview", draft, bearer)
+	if got != "folders:\n  - path: /etc\n" {
+		t.Errorf("bearer at read: preview got %q", got)
 	}
 }
 
@@ -186,11 +290,14 @@ func TestRejectAndStatus(t *testing.T) {
 	if code, body := f.do(t, "POST", "/api/queue/reject", `{"ids":[`+itoa(items[0].ID)+`]}`, bearer); code != 204 {
 		t.Fatalf("reject: %d %s", code, body)
 	}
+	if code, body := f.do(t, "POST", "/api/queue/approve", `{"ids":[`+itoa(items[0].ID)+`]}`, bearer); code != 409 {
+		t.Fatalf("approve after reject: %d %s", code, body)
+	}
 	if code, body := f.do(t, "POST", "/api/queue/reject", `{"ids":[999]}`, bearer); code != 404 {
 		t.Fatalf("unknown id: %d %s", code, body)
 	}
 	_, body := f.do(t, "GET", "/api/status", "", bearer)
-	if !strings.Contains(body, `"queued":0`) || !strings.Contains(body, `"mode":"review"`) {
+	if !strings.Contains(body, `"queued":0`) || !strings.Contains(body, `"mode":"review"`) || !strings.Contains(body, `"rules":["extensions"]`) {
 		t.Fatalf("status %s", body)
 	}
 }

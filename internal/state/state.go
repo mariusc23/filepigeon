@@ -53,6 +53,21 @@ CREATE TABLE folders (
 	last_error TEXT NOT NULL DEFAULT '',
 	applied    INTEGER NOT NULL DEFAULT 0
 );`,
+	`CREATE TABLE queue_next (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	folder  TEXT NOT NULL,
+	path    TEXT NOT NULL UNIQUE,
+	size    INTEGER NOT NULL,
+	mtime   INTEGER NOT NULL,
+	actions TEXT NOT NULL,
+	status  TEXT NOT NULL,
+	error   TEXT NOT NULL DEFAULT '',
+	updated TEXT NOT NULL
+);
+INSERT INTO queue_next SELECT id, folder, path, size, mtime, actions, status, error, updated FROM queue;
+DROP TABLE queue;
+ALTER TABLE queue_next RENAME TO queue;
+CREATE INDEX queue_folder ON queue (folder);`,
 }
 
 type Store struct {

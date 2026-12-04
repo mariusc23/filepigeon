@@ -62,6 +62,31 @@ func TestSyncQueueKeepsOneItemPerFileAndDropsStaleOnes(t *testing.T) {
 	}
 }
 
+func TestNewActionsGetANewIDThatIsNeverReused(t *testing.T) {
+	s := open(t)
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.pdf")
+	writeFile(t, a, "x")
+	s.SyncQueue(dir, []string{a}, [][]core.Action{move(a, dir+"/Documents/a.pdf")})
+	before, _ := s.Queue(dir)
+
+	s.SyncQueue(dir, []string{a}, [][]core.Action{move(a, dir+"/Bills/a.pdf")})
+	after, _ := s.Queue(dir)
+	if len(after) != 1 || after[0].ID == before[0].ID {
+		t.Fatalf("ids before %v, after %v", before, after)
+	}
+	if _, err := s.QueueItem(before[0].ID); !errors.Is(err, ErrNoItem) {
+		t.Fatalf("old id: %v", err)
+	}
+
+	cached := move(a, dir+"/Bills/a.pdf")
+	cached[0].Reason = "llm (cached)"
+	s.SyncQueue(dir, []string{a}, [][]core.Action{cached})
+	if same, _ := s.Queue(dir); same[0].ID != after[0].ID || same[0].Actions[0].Reason != "llm (cached)" {
+		t.Fatalf("a new reason alone changed the item: %+v", same)
+	}
+}
+
 func TestRejectedFilesStayOutUntilTheyChange(t *testing.T) {
 	s := open(t)
 	dir := t.TempDir()

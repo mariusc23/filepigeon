@@ -145,6 +145,9 @@ Goal: filepigeon runs all the time and you review its plans in a browser.
   - history with undo for each plan;
   - models: provider status, and Ollama on `:11434` and LM Studio on
     `:1234` when they run.
+- [x] Web access levels: `web.access` in the config or `serve --web-access`
+      limits the browser to `review` (decide, undo, run and pause) or `read`.
+      The CLI keeps full access.
 - [x] One daemon per state database: `watch` and `serve` share the runtime,
       the API, config reload and a `flock` on `daemon.lock`.
 - [x] Screenshot detection: the macOS screen capture flag, localized

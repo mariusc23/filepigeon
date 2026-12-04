@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -48,17 +49,26 @@ func newApplyCmd(a *app) *cobra.Command {
 
 func newUndoCmd(a *app) *cobra.Command {
 	return &cobra.Command{
-		Use:   "undo",
-		Short: "Reverse the last applied plan",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Use:               "undo [plan-id]",
+		Short:             "Reverse the last applied plan, or the plan with this ID",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: cobra.NoFileCompletions,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			planID := ""
+			if len(args) == 1 {
+				planID = args[0]
+			}
 			c, err := a.daemon(cmd.Context())
 			if err != nil {
 				return err
 			}
 			if c != nil {
 				var res result
-				err := c.do(cmd.Context(), http.MethodPost, "/api/undo", nil, &res)
+				path := "/api/undo"
+				if planID != "" {
+					path = "/api/history/" + url.PathEscape(planID) + "/undo"
+				}
+				err := c.do(cmd.Context(), http.MethodPost, path, nil, &res)
 				if isStatus(err, http.StatusConflict) {
 					fmt.Fprintln(cmd.OutOrStdout(), "Nothing to undo.")
 					return nil
@@ -74,7 +84,7 @@ func newUndoCmd(a *app) *cobra.Command {
 				return err
 			}
 			defer store.Close()
-			id, n, err := core.Undo(store, newTrash())
+			id, n, err := core.UndoPlan(store, newTrash(), planID)
 			if errors.Is(err, core.ErrNothingToUndo) {
 				fmt.Fprintln(cmd.OutOrStdout(), "Nothing to undo.")
 				return nil

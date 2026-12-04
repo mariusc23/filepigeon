@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,7 @@ type daemonOptions struct {
 	setSettle bool
 	forceAuto bool
 	uiDir     string
+	webAccess string
 	out       io.Writer
 	files     *sync.Mutex
 	onRun     func(folder string, applied, queued int, err error)
@@ -124,12 +126,18 @@ func runFolder(ctx context.Context, t target, opts core.ScanOptions, auto bool, 
 			fmt.Fprintf(out, "Applied %d of %d action(s) from plan %s.\n", applied, len(now.Actions), now.ID)
 		}
 	}
-	scanned := make([]string, len(files))
-	for i, f := range files {
-		scanned[i] = f.Path
+	failed := map[string]bool{}
+	for _, pr := range plan.Problems {
+		failed[pr.Path] = true
+	}
+	var scanned []string
+	for _, f := range files {
+		if !failed[f.Path] {
+			scanned = append(scanned, f.Path)
+		}
 	}
 	queued, syncErr := store.SyncQueue(path, scanned, queue)
-	runErr := errors.Join(applyErr, syncErr)
+	runErr := errors.Join(plan.Err(), applyErr, syncErr)
 	if applied > 0 || queued > 0 {
 		slog.Info("run", "folder", path, "applied", applied, "queued", queued)
 		if out != nil && queued > 0 {
@@ -261,11 +269,17 @@ go through serve while it runs.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			o.setSettle = cmd.Flags().Changed("settle")
+			if o.webAccess != "" && !slices.Contains(config.AccessLevels, o.webAccess) {
+				return fmt.Errorf("--web-access must be one of %s", strings.Join(config.AccessLevels, ", "))
+			}
 			return a.runDaemon(cmd.Context(), addr, nil, nil, o)
 		},
 	}
 	o.register(cmd)
 	cmd.Flags().StringVar(&addr, "addr", defaultAddr, "listen address")
+	cmd.Flags().StringVar(&o.webAccess, "web-access", "",
+		"what the web UI may change: full, review (no config edits) or read; replaces web.access from the config")
+	completeFlag(cmd, "web-access", cobra.FixedCompletions(config.AccessLevels, cobra.ShellCompDirectiveNoFileComp))
 	cmd.Flags().StringVar(&o.uiDir, "ui-dir", "", "serve the web UI from this folder instead of the binary, for UI development")
 	completeFlag(cmd, "ui-dir", completeDirs)
 	if err := cmd.Flags().MarkHidden("ui-dir"); err != nil {
