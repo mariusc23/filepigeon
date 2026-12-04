@@ -58,6 +58,11 @@ func firstChatModel(ctx context.Context, url string) string {
 	if err != nil {
 		return ""
 	}
+	for _, m := range loadedModels(ctx, url) {
+		if !IsEmbedding(m) && slices.Contains(models, m) {
+			return m
+		}
+	}
 	for _, m := range models {
 		if !IsEmbedding(m) {
 			return m

@@ -31,6 +31,42 @@ func TestDetectPicksFirstChatModelAndSkipsDownServers(t *testing.T) {
 	}
 }
 
+func TestDetectPrefersTheModelThatTheServerHasLoaded(t *testing.T) {
+	lmstudio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{
+				{"id": "thinkingmachines/inkling-2-mini"},
+				{"id": "google/gemma-4-26b-a4b-qat"},
+			}})
+		case "/api/v0/models":
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{
+				{"id": "thinkingmachines/inkling-2-mini", "type": "vlm", "state": "not-loaded"},
+				{"id": "google/gemma-4-26b-a4b-qat", "type": "vlm", "state": "loaded"},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer lmstudio.Close()
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "llama3.2:3b"}, {"id": "qwen3:8b"}}})
+		case "/api/ps":
+			json.NewEncoder(w).Encode(map[string]any{"models": []map[string]string{{"model": "qwen3:8b"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ollama.Close()
+
+	got := Detect(context.Background(), []Server{{Name: "lmstudio", URL: lmstudio.URL + "/v1"}, {Name: "ollama", URL: ollama.URL + "/v1"}})
+	if got[0].Model != "google/gemma-4-26b-a4b-qat" || got[1].Model != "qwen3:8b" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func TestRenderedConfigsLoadAndValidate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
