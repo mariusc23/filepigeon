@@ -185,6 +185,21 @@ The CLI and the daemon share the SQLite state:
   one folder with it, and returns the plan without applying it. Without the
   model, rules that need a category do not match; with it, answers come
   from the LLM cache when they can.
+- **Config reference.** The source of truth for the config docs is
+  `internal/config/reference.go`. `Reference()` walks the `yaml` tags of the
+  types that `Parse` loads, and takes each description from the `docs`
+  table. Enum values come from the same constants and tables that
+  validation uses (`ModeReview`, `AccessLevels`, `typeAliases`,
+  `BuiltinRuleNames`). Placeholders come from `core.BuiltinFields` and
+  `llm.FieldHints`. `TestEveryConfigKeyHasADescription` fails when a key has
+  no description, and `TestEveryDescriptionNamesAConfigKey` fails when a
+  description names a key that the parser does not have.
+  `GET /api/config/reference` serves the tree. The Config screen shows it
+  next to the editor and uses it for completion: `web/src/yamlpath.ts` finds
+  the YAML path at the cursor from indentation and flow brackets, and
+  `web/src/complete.ts` offers keys, enum values, and the rule, provider and
+  category names that the text defines. It reads the text, not the parsed
+  config, so completion works while the text is invalid.
 - **Trust.** The token gives full control of the user's files: `/api/apply`
   runs any plan, and the config chooses which folders run. The token has the
   same trust as the user's shell.

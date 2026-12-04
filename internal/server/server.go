@@ -75,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/apply", s.apply)
 	api.HandleFunc("POST /api/undo", s.undo)
 	api.HandleFunc("GET /api/config", s.getConfig)
+	api.HandleFunc("GET /api/config/reference", s.configReference)
 	api.HandleFunc("PUT /api/config", s.putConfig)
 	api.HandleFunc("POST /api/config/set", s.setConfig)
 	api.HandleFunc("POST /api/config/providers", s.addProvider)

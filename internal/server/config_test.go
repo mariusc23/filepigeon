@@ -64,6 +64,21 @@ func TestPutConfig(t *testing.T) {
 	}
 }
 
+func TestConfigReference(t *testing.T) {
+	f := newFixture(t)
+	code, body := f.do(t, "GET", "/api/config/reference", "", bearer)
+	if code != http.StatusOK {
+		t.Fatalf("reference: %d %s", code, body)
+	}
+	var ref config.ReferenceDoc
+	if err := json.Unmarshal([]byte(body), &ref); err != nil {
+		t.Fatal(err)
+	}
+	if len(ref.Fields) == 0 || len(ref.Placeholders) == 0 || len(ref.DateTokens) == 0 {
+		t.Fatalf("reference = %s", body)
+	}
+}
+
 func TestSetConfigAndAddProvider(t *testing.T) {
 	f := newFixture(t)
 	_, version := f.config(t)

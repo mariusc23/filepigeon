@@ -1,4 +1,16 @@
-.editor { display: flex; flex-direction: column; }
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 19rem;
+  gap: 1rem;
+  & > aside { contain: size; }
+}
+@media (max-width: 1080px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    & > aside { contain: none; height: 26rem; }
+  }
+}
+.editor { display: flex; flex-direction: column; min-width: 0; }
 .head {
   justify-content: space-between;
   & :global(.path) { font-size: var(--text-xs); font-weight: 400; color: var(--muted-foreground); overflow-wrap: anywhere; }
@@ -29,6 +41,7 @@
   min-width: 3.25rem;
 }
 .stack {
+  position: relative;
   display: grid;
   min-width: 0;
   min-height: 0;
