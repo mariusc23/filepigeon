@@ -217,6 +217,49 @@ func TestBuildHoldsRenameForReviewButMovesNow(t *testing.T) {
 	}
 }
 
+type fieldsByFile map[string]map[string]string
+
+func (m fieldsByFile) Ask(_ context.Context, f File, _ bool, _ []string) (Answer, error) {
+	return Answer{Fields: m[f.Name()]}, nil
+}
+
+func TestBuildKeepsTheSpellingOfAFolderThatDiffersOnlyInCase(t *testing.T) {
+	src, dest := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dest, "Home", "370 Conrad Dr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a.pdf", "b.pdf", "c.txt", "d.txt"} {
+		touch(t, filepath.Join(src, n))
+	}
+	files, _, _ := Scan(src, ScanOptions{})
+	p := Planner{
+		Dest: dest,
+		Rules: []Rule{
+			extRule("home", ".pdf", Rule{Dir: MustTemplate("home/{property}")}),
+			extRule("bills", ".txt", Rule{Dir: MustTemplate("Bills/{vendor}")}),
+		},
+		Model: fieldsByFile{
+			"a.pdf": {"property": "370 CONRAD DR"},
+			"b.pdf": {"property": "370 conrad dr"},
+			"c.txt": {"vendor": "XCEL ENERGY"},
+			"d.txt": {"vendor": "Xcel Energy"},
+		},
+	}
+
+	plan, err := p.Build(context.Background(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range plan.Actions {
+		rel, _ := filepath.Rel(dest, filepath.Dir(a.To))
+		got = append(got, filepath.ToSlash(rel))
+	}
+	if want := []string{"Home/370 Conrad Dr", "Home/370 Conrad Dr", "Bills/XCEL ENERGY", "Bills/XCEL ENERGY"}; !slices.Equal(got, want) {
+		t.Fatalf("folders %v, want %v", got, want)
+	}
+}
+
 func TestBuildPicksFreeNamesAndSkipsUnsafeOrUnknown(t *testing.T) {
 	src, dest := t.TempDir(), t.TempDir()
 	touch(t, filepath.Join(dest, "Docs", "a.pdf"))

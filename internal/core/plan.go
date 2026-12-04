@@ -319,6 +319,7 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 	}
 	taken := map[string]bool{}
 	hashes := map[string]bool{}
+	var folders folderNames
 	fatal := func(f File, err error) bool {
 		if ctx.Err() != nil || errors.Is(err, ErrModelUnavailable) {
 			return true
@@ -364,6 +365,9 @@ func (p Planner) Build(ctx context.Context, files []File) (Plan, error) {
 		}
 		srcDir := filepath.Dir(f.Path)
 		dir, name := d.Dir, d.Name
+		if dir != "" {
+			dir = folders.spell(dir)
+		}
 		if dir == "" {
 			dir = srcDir
 			if p.Copy {
