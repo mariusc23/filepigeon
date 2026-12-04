@@ -1,6 +1,7 @@
 #!/bin/sh
-# Build dist/filepigeon.app: the filepigeon binary with the menu bar app.
-# The binary in the bundle is also the full CLI. Set FILEPIGEON_SIGN to a
+# Build dist/filepigeon.app: the filepigeon binary with the menu bar app,
+# and filepigeon-fm, which serves Apple's on-device model. The filepigeon
+# binary in the bundle is also the full CLI. Set FILEPIGEON_SIGN to a
 # code signing identity to sign with it. Without it, the app is signed ad hoc.
 set -eu
 cd "$(dirname "$0")/.."
@@ -13,6 +14,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 export CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
 go build -tags desktop -trimpath -o "$app/Contents/MacOS/filepigeon" ./cmd/filepigeon
+sh desktop/fm/build.sh "$app/Contents/MacOS/filepigeon-fm" >/dev/null
 sed "s/@BUILD@/$(git rev-list --count HEAD)/" desktop/Info.plist >"$app/Contents/Info.plist"
 
 work=$(mktemp -d)
@@ -25,5 +27,6 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
 
+codesign --force --sign "${FILEPIGEON_SIGN:--}" "$app/Contents/MacOS/filepigeon-fm"
 codesign --force --sign "${FILEPIGEON_SIGN:--}" "$app"
 echo "$app"

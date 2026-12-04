@@ -13,7 +13,7 @@ three share one Go core and one binary.
 | Web UI | Preact and TypeScript in `web/src`, bundled by esbuild into `web/dist`, embedded with `go:embed`. CSS modules and custom properties for styles. | Preact updates only what changed, so a live refresh keeps focus, edits and open sections, and it escapes text. Preact is the only runtime dependency, vendored with its types. esbuild runs from Go, so a build needs no Node. |
 | Desktop | Wails v3 (tray + window) | Uses the system webview and renders the same SPA. |
 | File watching | `fsnotify` + periodic reconcile scan | Watchers drop events. The scan is the source of truth. |
-| LLM | One OpenAI-compatible client with JSON-schema output | Ollama, LM Studio, llama.cpp, vLLM and OpenRouter all accept it. Native SDKs come later if a provider needs them. |
+| LLM | One OpenAI-compatible client with JSON-schema output | Ollama, LM Studio, llama.cpp, vLLM and OpenRouter all accept it. Apple's on-device model comes through `filepigeon-fm`, a Swift helper that serves the same API, so the Go code needs no cgo and no second client. |
 | Config | One YAML file, `~/.config/filepigeon/config.yaml` | Readable by hand and in git. A YAML node API lets the web UI edit it and keep comments. |
 | State | SQLite (`modernc.org/sqlite`) from M1 | LLM cache, stored plans, journal. Pure Go, so no cgo. |
 | cgo | Not in the CLI or server | Keeps `CGO_ENABLED=0` cross-builds. Only the desktop build needs cgo. |
@@ -34,6 +34,7 @@ web/src/            the web UI source: TSX views, CSS modules, tokens.css
 web/vendor/preact/  Preact runtime and types, copied from the npm package
 web/dist/           the bundle that the binary embeds, committed
 desktop/            app bundle: Info.plist, icons, build script
+desktop/fm/         filepigeon-fm: Swift helper that serves Apple's on-device model
 ```
 
 ## Core flow
@@ -242,6 +243,54 @@ When Finder starts it without arguments, it runs `app`.
 Each ad hoc build has a new signature, so macOS can ask again for access to
 protected folders such as Desktop and Documents after a rebuild.
 
+### Apple Intelligence helper
+
+`filepigeon-fm` (`desktop/fm/`) serves Apple's on-device model
+(`SystemLanguageModel`) as an OpenAI-compatible API on `127.0.0.1:11535`:
+`GET /v1/models` lists `apple-on-device`, and `POST /v1/chat/completions`
+answers. To the Go code it is one more local server, like LM Studio. It is
+Swift with no dependencies, built with `swiftc` by `mise run fm:build`
+(alone, into `dist/`) and by `app:build` (into `Contents/MacOS/`). It needs
+Apple silicon and macOS 26.4 or later.
+
+- **Structured output.** The helper converts the request's JSON schema into
+  a `DynamicGenerationSchema`, so guided generation makes the answer match
+  it. It supports objects, strings with `enum` or `pattern`, numbers,
+  integers, booleans, arrays, `anyOf`, `null` types and local `$ref`. JSON
+  objects lose the order of their keys, so the properties are generated in
+  the order of `required`. `temperature: 0` uses greedy sampling.
+- **Context window.** Before it asks the model, the helper counts tokens with
+  `tokenCount(for:)` for the instructions, the schema and the prompt, and
+  keeps 512 tokens (or `max_tokens`) free for the answer. When the request
+  does not fit `contextSize` (8192 tokens on macOS 27), it cuts the text in
+  the last `<content>` element, where `llm.Model` puts the file text. If the
+  request still does not fit, it answers 413.
+- **Errors.** The helper answers with OpenAI-style error bodies, and
+  `llm.Client` shows their `message`. The status codes put each error on the
+  existing path:
+
+  | Model state or error | Status | In the plan |
+  |---|---|---|
+  | `deviceNotEligible`, `appleIntelligenceNotEnabled`, `modelNotReady` | 503 | the plan stops with `ErrModelUnavailable` and the message |
+  | `rateLimited`, `concurrentRequests` | 429 with `Retry-After` | the plan stops; the next change or rescan runs the folder again |
+  | `guardrailViolation`, `refusal`, unsupported language, context too large | 400 or 413 | a problem for that file; the plan goes on |
+  | `timeout` | 504 | the plan stops |
+
+  `/v1/models` also answers 503 while the model is not available, so
+  `config init` does not offer it and `config check` reports the status.
+- **Life cycle.** The app starts the helper from its bundle before its own
+  daemon, waits up to 5 seconds until the port takes connections, and stops
+  it after the daemon stops. The helper gets a pipe as standard input and
+  stops at the end of it (`--exit-with-stdin`), so it also stops when the app
+  is killed. When the port already answers, for example a helper that you
+  started by hand, the app starts none. The app does not start the helper
+  when it uses the daemon of a `serve` or `watch`; run
+  `Contents/MacOS/filepigeon-fm` by hand for that case.
+- **Limits.** No streaming. Text content only; image parts get 400. A
+  conversation with more than one non-system message is sent as one prompt
+  with role labels. A helper that stops while the daemon runs starts again
+  only with the next daemon.
+
 ## Web UI build
 
 - **Build.** `go generate ./web` (or `mise run ui:build`) runs `web/build`,
@@ -281,8 +330,8 @@ binary for each completion, so the values come from the current state:
 - `--model` lists the chat models at `--llm-url` (the default URL when the
   flag is not given), with the key from `$FILEPIGEON_LLM_API_KEY`. The
   request has a one-second timeout, because the shell waits for it.
-- `--llm-url` offers the provider URLs from the config and the LM Studio and
-  Ollama defaults.
+- `--llm-url` offers the provider URLs from the config and the LM Studio,
+  Ollama and `filepigeon-fm` defaults.
 - `review approve` and `reject` complete queued item IDs with the file name,
   and `--folder` the folders that have queued items. A completion reads the
   state database only when it exists, so it never creates one.

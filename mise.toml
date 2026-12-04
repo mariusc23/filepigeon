@@ -25,6 +25,10 @@ run = "tsc -p web"
 description = "Build the menu bar app into dist/filepigeon.app (macOS)"
 run = "sh desktop/build.sh"
 
+[tasks."fm:build"]
+description = "Build filepigeon-fm, the Apple Foundation Models helper, into dist/ (macOS 26.4+, Apple silicon)"
+run = "sh desktop/fm/build.sh"
+
 [tasks."app:icon"]
 description = "Render the menu bar icon from desktop/tray.svg"
 run = "sips -s format png desktop/tray.svg --out cmd/filepigeon/tray.png"

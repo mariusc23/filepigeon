@@ -60,7 +60,7 @@ func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, 
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		err := fmt.Errorf("llm: %s: %s", resp.Status, bytes.TrimSpace(msg))
+		err := fmt.Errorf("llm: %s: %s", resp.Status, errorMessage(msg))
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
 			return err
 		}
@@ -81,4 +81,18 @@ func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, 
 		return fmt.Errorf("llm: decode structured output: %w", err)
 	}
 	return nil
+}
+
+// errorMessage returns error.message from an OpenAI-style error body, which
+// is easier to read than the JSON. Other bodies are returned as they are.
+func errorMessage(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) == nil && parsed.Error.Message != "" {
+		return parsed.Error.Message
+	}
+	return string(bytes.TrimSpace(body))
 }

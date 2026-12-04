@@ -95,7 +95,8 @@ func newConfigInitCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Write a starter config, using any local model server that is running",
-		Long: `Write a starter config. It looks for LM Studio (port 1234) and Ollama (port 11434)
+		Long: `Write a starter config. It looks for LM Studio (port 1234), Ollama (port 11434)
+and filepigeon-fm, the Apple Intelligence helper that the menu bar app starts (port 11535),
 and uses the first chat model it finds. It adds ~/Downloads in review mode when it exists.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -148,7 +149,7 @@ and uses the first chat model it finds. It adds ~/Downloads in review mode when 
 				fmt.Fprintln(out, "  Skipped model server detection, so the config uses rules only.")
 			case !found:
 				fmt.Fprintln(out, "  No local model server found, so the config uses rules only.")
-				fmt.Fprintln(out, "  Start LM Studio or Ollama and run `filepigeon config init --force`, or add a provider by hand.")
+				fmt.Fprintln(out, "  Start LM Studio, Ollama or the menu bar app (for Apple Intelligence) and run `filepigeon config init --force`, or add a provider by hand.")
 			}
 			fmt.Fprintln(out, "Next: `filepigeon config check`, then `filepigeon plan` to preview.")
 			return nil

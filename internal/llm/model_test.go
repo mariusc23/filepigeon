@@ -171,3 +171,33 @@ func TestChatJSONMarksServerWideErrorsAsModelUnavailable(t *testing.T) {
 		t.Errorf("no server: %v", err)
 	}
 }
+
+func TestChatJSONReportsOpenAIErrorMessagesAndKeepsFileErrorsPerFile(t *testing.T) {
+	cases := []struct {
+		code int
+		msg  string
+		down bool
+	}{
+		{400, "the Apple Intelligence guardrails blocked this content", false},
+		{400, "the model refused to answer", false},
+		{413, "the prompt needs 9000 tokens, more than the context size of 8192", false},
+		{429, "the model is busy; try again in 30s", true},
+		{503, "Apple Intelligence is off; turn it on in System Settings > Apple Intelligence & Siri", true},
+	}
+	for _, c := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(c.code)
+			json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": c.msg, "type": "x"}})
+		}))
+		err := (&Client{BaseURL: srv.URL}).ChatJSON(context.Background(), "", "", "x", map[string]any{}, &struct{}{})
+		srv.Close()
+		if err == nil || errors.Is(err, core.ErrModelUnavailable) != c.down {
+			t.Errorf("status %d: %v", c.code, err)
+			continue
+		}
+		if !strings.HasSuffix(err.Error(), ": "+c.msg) {
+			t.Errorf("status %d: want the message from the body, got %q", c.code, err)
+		}
+	}
+}
