@@ -1,0 +1,97 @@
+files:
+  - name: 1099-INT_2025.pdf
+    category: Taxes
+    fields: { tax_year: "2025", doc_type: 1099-INT, vendor: Marcus, date: 2026-01-31 }
+    expect: "{documents}/Taxes/2025/1099-INT Marcus 2025.pdf"
+    rule: taxes
+  - name: W2.pdf
+    category: Taxes
+    fields: { doc_type: W-2, vendor: Uplift Agency }
+    expect: keep
+  - name: donation-receipt.pdf
+    category: Donations
+    fields: { date: 2025-12-18, vendor: Access Fund }
+    expect: "{documents}/Taxes/2025/Donations/2025-12-18 Access Fund Donation.pdf"
+    rule: donations
+  - name: 924976892_2025-04-28.pdf
+    category: Bills
+    fields: { date: 2025-04-28, vendor: Xcel Energy, doc_type: Bill }
+    expect: "{documents}/Bills/2025/Xcel Energy/2025-04-28 Xcel Energy Bill.pdf"
+    rule: bills
+  - name: Statement_Jan_2026.pdf
+    category: Statements
+    fields: { date: 2026-01-31, vendor: Chase, doc_type: Credit Card Statement }
+    expect: "{documents}/Statements/Chase/2026/2026-01-31 Chase Credit Card Statement.pdf"
+    rule: statements
+  - name: order-112-4471.pdf
+    category: Receipts
+    fields: { date: 2024-05-09, vendor: Cardinal Camera, doc_type: Receipt }
+    expect: "{documents}/Receipts/2024/2024-05-09 Cardinal Camera Receipt.pdf"
+    rule: receipts
+  - name: scan0042.pdf
+    category: Receipts
+    fields: { date: 2025-07-02 }
+    expect: "{documents}/Receipts/2025/scan0042.pdf"
+    rule: receipts
+  - name: marius-craciunoiu-paystub-2026-09-04.pdf
+    category: Work
+    fields: { date: 2026-09-04, vendor: Uplift Agency, doc_type: Paystub }
+    expect: "{documents}/Work/Uplift Agency/2026/2026-09-04 Uplift Agency Paystub.pdf"
+    rule: work
+  - name: declarations.pdf
+    category: Insurance
+    fields: { coverage: Auto, date: 2026-03-01, vendor: Progressive, doc_type: Declarations }
+    expect: "{documents}/Insurance/Auto/2026-03-01 Progressive Declarations.pdf"
+    rule: insurance
+  - name: after-visit-summary.pdf
+    category: Medical
+    fields: { person: Marius, date: 2026-02-10, vendor: UCHealth, doc_type: Visit Summary }
+    expect: "{documents}/Medical/Marius/2026/2026-02-10 UCHealth Visit Summary.pdf"
+    rule: medical
+  - name: rabies-certificate.pdf
+    category: Pets
+    fields: { pet: Juno, date: 2025-10-03, vendor: Erie Vet Clinic, doc_type: Rabies Certificate }
+    expect: "{documents}/Pets/Juno/2025-10-03 Erie Vet Clinic Rabies Certificate.pdf"
+    rule: pets
+  - name: inspection.pdf
+    category: Home
+    fields: { property: 3103 NW Alberta, date: 2021-05-14, vendor: Pillar To Post, doc_type: Inspection Report }
+    expect: "{documents}/Home/3103 NW Alberta/2021-05-14 Pillar To Post Inspection Report.pdf"
+    rule: home
+  - name: registration.pdf
+    category: Vehicles
+    fields: { vehicle: 2016 Ford F-150, date: 2026-06-01, vendor: Colorado DMV, doc_type: Registration }
+    expect: "{documents}/Vehicles/2016 Ford F-150/2026-06-01 Colorado DMV Registration.pdf"
+    rule: vehicles
+  - name: IMG_3301.jpg
+    category: Identity
+    fields: { person: Marius, doc_type: Passport }
+    expect: "{documents}/Identity/Marius/Marius Passport.jpg"
+    rule: identity
+  - name: Operating Agreement.docx
+    category: Legal
+    fields: { date: 2018-04-02, title: Uplift Operating Agreement }
+    expect: "{documents}/Legal/2018/2018-04-02 Uplift Operating Agreement.docx"
+    rule: legal
+  - name: transcript.pdf
+    category: Education
+    fields: { person: Marius, date: 2026-08-03, vendor: CU Boulder, doc_type: Transcript }
+    expect: "{documents}/Education/Marius/2026-08-03 CU Boulder Transcript.pdf"
+    rule: education
+  - name: BB-PDC20_manual.pdf
+    category: Manuals
+    fields: { product: Zojirushi Breadmaker BB-PDC20, doc_type: Manual }
+    expect: "{documents}/Manuals/Zojirushi Breadmaker BB-PDC20/Zojirushi Breadmaker BB-PDC20 Manual.pdf"
+    rule: manuals
+  - name: itinerary.pdf
+    category: Travel
+    fields: { date: 2026-11-20, title: Denver to Lisbon Flight }
+    expect: "{documents}/Travel/2026/2026-11-20 Denver to Lisbon Flight.pdf"
+    rule: travel
+  - name: notice.pdf
+    category: Letters
+    fields: { date: 2026-04-15, vendor: Town of Erie, title: Water Main Notice }
+    expect: "{documents}/Letters/2026/2026-04-15 Town of Erie Water Main Notice.pdf"
+    rule: letters
+  - { name: IMG_2041.jpg, expect: keep }
+  - { name: Screenshot 2026-01-02 at 09.00.00.png, screenshot: true, fields: { date: 2026-01-02 }, expect: keep }

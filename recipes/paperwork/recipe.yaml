@@ -1,0 +1,86 @@
+name: paperwork
+description: Asks the model what each PDF, Word file or scan is and files it with the rest of your paperwork. Tax forms go into the folder of their tax year, bills by year and company, statements by account, and records about a home, car, pet or person into a folder of their own. Each file gets a name such as "2025-03-28 Xcel Energy Bill". The folder gets a provider.
+version: 1
+tags: [documents, finance, taxes, scans]
+params:
+  - name: dest
+    description: The folder that holds your paperwork.
+    default: "{documents}"
+categories:
+  Taxes: tax forms and returns, such as W-2, 1099, 1098, 1095, K-1, property tax bills, estimated tax payments, IRS and state tax letters. A tax form from a bank or an employer is here, not in Statements or Work.
+  Donations: receipts and letters for gifts to charities
+  Bills: bills for utilities, phone, internet, HOA dues, rent and subscriptions. Medical bills are in Medical.
+  Statements: monthly or yearly statements of bank, credit card, brokerage, retirement, loan and mortgage accounts
+  Receipts: receipts, orders and invoices for things you bought
+  Work: paystubs, offer letters, employment agreements, benefits and retirement plan documents from an employer
+  Insurance: insurance policies, declarations, ID cards, renewals and claims, for any kind of insurance
+  Medical: visit summaries, lab results, prescriptions, vaccination records, explanations of benefits and medical bills for a person
+  Pets: vet records, vaccination certificates, adoption papers and licenses for a pet
+  Home: documents about a home, such as a purchase or closing document, deed, lease, appraisal, inspection, HOA rules, repair or warranty. Home insurance is in Insurance.
+  Vehicles: documents about a vehicle, such as a title, registration, purchase, loan agreement or service record. Car insurance is in Insurance.
+  Identity: passports, driver licenses, birth and marriage certificates, Social Security cards and visas
+  Legal: contracts, signed agreements, wills, powers of attorney and court documents that are not about a home or vehicle
+  Education: transcripts, diplomas, certificates, enrollment and tuition documents
+  Manuals: user manuals, quick start guides, warranties and spec sheets for a product
+  Travel: itineraries, bookings, tickets and boarding passes
+  Letters: letters and notices that fit no other category
+folder:
+  path: "{downloads}"
+  rules: [taxes, donations, bills, statements, receipts, work, insurance, medical, pets, home, vehicles, identity, legal, education, manuals, travel, letters]
+rules:
+  taxes:
+    why: The model says it is a tax form. It goes to the year that it reports on, not the year that it came.
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Taxes }
+    action: { move: "${dest}/Taxes/{tax_year}", rename: "{doc_type} {vendor} {tax_year}" }
+  donations:
+    why: Donation receipts go with the taxes of their year.
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Donations }
+    action: { move: "${dest}/Taxes/{date:yyyy}/Donations", rename: "{date} {vendor} Donation" }
+  bills:
+    why: Bills by year, then by company, so that a year of bills is in one place at tax time.
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Bills }
+    action: { move: "${dest}/Bills/{date:yyyy}/{vendor}", rename: "{date} {vendor} {doc_type}" }
+  statements:
+    why: Statements by institution, then by year, because an account keeps its company for years.
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Statements }
+    action: { move: "${dest}/Statements/{vendor}/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }
+  receipts:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Receipts }
+    action: { move: "${dest}/Receipts/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }
+  work:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Work }
+    action: { move: "${dest}/Work/{vendor}/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }
+  insurance:
+    why: Insurance by the kind of coverage, so that a change of insurer keeps the history together.
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Insurance }
+    action: { move: "${dest}/Insurance/{coverage}", rename: "{date} {vendor} {doc_type}" }
+  medical:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Medical }
+    action: { move: "${dest}/Medical/{person}/{date:yyyy}", rename: "{date} {vendor} {doc_type}" }
+  pets:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Pets }
+    action: { move: "${dest}/Pets/{pet}", rename: "{date} {vendor} {doc_type}" }
+  home:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Home }
+    action: { move: "${dest}/Home/{property}", rename: "{date} {vendor} {doc_type}" }
+  vehicles:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Vehicles }
+    action: { move: "${dest}/Vehicles/{vehicle}", rename: "{date} {vendor} {doc_type}" }
+  identity:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Identity }
+    action: { move: "${dest}/Identity/{person}", rename: "{person} {doc_type}" }
+  legal:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Legal }
+    action: { move: "${dest}/Legal/{date:yyyy}", rename: "{date} {title}" }
+  education:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Education }
+    action: { move: "${dest}/Education/{person}", rename: "{date} {vendor} {doc_type}" }
+  manuals:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Manuals }
+    action: { move: "${dest}/Manuals/{product}", rename: "{product} {doc_type}" }
+  travel:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Travel }
+    action: { move: "${dest}/Travel/{date:yyyy}", rename: "{date} {title}" }
+  letters:
+    match: { ext: [pdf, docx, doc, jpg, jpeg, png, heic, tif, tiff], screenshot: false, category: Letters }
+    action: { move: "${dest}/Letters/{date:yyyy}", rename: "{date} {vendor} {title}" }
