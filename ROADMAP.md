@@ -11,7 +11,7 @@ tool is in daily use.
 | Audience | Personal. AGPL and cgo dependencies are acceptable when they save time. |
 | Autonomy | Each folder has a mode: `review` or `auto`. New folders start in `review`. Every apply goes to the journal and can be undone. |
 | Config | One YAML file at `~/.config/filepigeon/config.yaml`. The CLI, daemon and web UI read it. The web UI writes it without removing comments. |
-| LLM | Local by default (LM Studio or Ollama). Cloud is opt-in per folder. A folder can send only metadata to the model, never the content. |
+| LLM | Local by default (LM Studio, Ollama, or Apple Intelligence through the app's `filepigeon-fm` helper). Cloud is opt-in per folder. A folder can send only metadata to the model, never the content. |
 | Delete | filepigeon never deletes. The strongest action is "move to trash". |
 | Trash | Keep Finder's "Put Back" on macOS: run `/usr/bin/trash` (macOS 15+), which needs no cgo. Use the freedesktop trash spec on Linux. |
 | Rename | Renames follow the folder mode only when `auto_rename: true` (CLI: `--auto-rename`). If it is off in an `auto` folder, the file moves with its current name and the rename goes to review. |
@@ -84,7 +84,8 @@ indexes:
 Goal: you run `filepigeon plan ~/Downloads` every day and trust the output.
 
 - [x] Config loader, `config check`, and `--config` flag. Flags override config.
-- [x] `config init`: starter config that uses a running LM Studio or Ollama.
+- [x] `config init`: starter config that uses a running LM Studio, Ollama or
+      `filepigeon-fm`.
 - [x] Copy mode (`copy`, `--copy`) and recursive scans (`recursive`, `--recursive`),
       for example from a camera card into a photo library.
 - [x] Rules engine. Match on extension, content type, name glob, size, age,
@@ -178,6 +179,15 @@ Goal: you do not need a terminal to use filepigeon on the Mac.
 - [x] Drag files onto the menubar icon to organize them. Finder Quick Action
       (a macOS service, "Organize with filepigeon"), and `filepigeon organize`.
 - [x] Ad-hoc signing is enough. No notarization or auto-update.
+- [x] Apple Intelligence as a provider: `filepigeon-fm` serves the on-device
+      model as an OpenAI-compatible API, and the app starts and stops it with
+      its daemon. Verified on 2026-12-03 on macOS 27.2: `plan` with
+      `provider: apple` chose categories and extracted dates, vendors and
+      document types for text files, and cut long file text to fit 8192
+      tokens.
+- [ ] Check in the running app that the helper starts and stops with the
+      daemon. The unit tests cover the launcher, but another app instance
+      was running when the helper was added.
 - [ ] Linux: tray icon and a systemd user unit.
 
 ## M4: smarter
@@ -190,7 +200,9 @@ Goal: you do not need a terminal to use filepigeon on the Mac.
   - watchers and scans ignore filepigeon's own index files.
 - [ ] Duplicates: group by size, then partial hash, then full hash. Trash or
       hard-link the copies.
-- [ ] Vision model descriptions for photos. OCR for scanned PDFs.
+- [ ] Vision model descriptions for photos. OCR for scanned PDFs. On macOS
+      27, `filepigeon-fm` can send photos to the Apple model as a
+      `Transcript.ImageAttachment` when the client sends `image_url` parts.
 - [ ] Learn from corrections: after three similar manual fixes, suggest a rule.
 - [ ] Learn the existing layout: show the model sample names from each
       destination folder.

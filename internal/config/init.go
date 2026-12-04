@@ -23,9 +23,16 @@ type Server struct {
 	Found bool
 }
 
+// filepigeon-fm binds to IPv4 loopback only. Do not use "localhost" in its
+// URL, because it can resolve to ::1 first.
+const AppleAddr = "127.0.0.1:11535"
+
+// LocalServers is in order of preference. The Apple model is last because it
+// is small, and a server that the user starts is a deliberate choice.
 var LocalServers = []Server{
 	{Name: "lmstudio", URL: "http://localhost:1234/v1"},
 	{Name: "ollama", URL: "http://localhost:11434/v1"},
+	{Name: "apple", URL: "http://" + AppleAddr + "/v1"},
 }
 
 func Detect(ctx context.Context, servers []Server) []Server {

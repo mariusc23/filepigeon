@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +24,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
+	"github.com/mariusc23/filepigeon/internal/config"
 	"github.com/mariusc23/filepigeon/internal/server"
 )
 
@@ -199,6 +202,7 @@ func (d *desktop) connect() {
 			d.daemons.Add(1)
 			go func(done chan<- error) {
 				defer d.daemons.Done()
+				defer startAppleHelper()()
 				done <- d.a.runDaemon(d.ctx, defaultAddr, nil, nil, o)
 			}(own)
 		}
@@ -237,6 +241,22 @@ func (d *desktop) connect() {
 		d.mu.Unlock()
 		d.setOnline(false)
 	}
+}
+
+// startAppleHelper starts filepigeon-fm from the app bundle before the daemon,
+// so that the first run of an "apple" provider finds it.
+func startAppleHelper() (stop func()) {
+	exe, err := os.Executable()
+	if err != nil {
+		return func() {}
+	}
+	host, port, _ := net.SplitHostPort(config.AppleAddr)
+	stop, err = startHelper(filepath.Join(filepath.Dir(exe), "filepigeon-fm"), config.AppleAddr, 5*time.Second,
+		"--host", host, "--port", port, "--exit-with-stdin")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("start the Apple Intelligence helper", "err", err)
+	}
+	return stop
 }
 
 // enableDrop waits for the menu bar icon, because Wails creates it after the

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -74,5 +75,60 @@ func TestRenderedConfigsLoadAndValidate(t *testing.T) {
 		if !strings.Contains(string(data), "2026-12-03") {
 			t.Errorf("%s: date missing", c.name)
 		}
+	}
+}
+
+func TestLocalServersIncludeTheAppleHelperOnIPv4Loopback(t *testing.T) {
+	var apple *Server
+	for i, s := range LocalServers {
+		if s.Name == "apple" {
+			apple = &LocalServers[i]
+		}
+	}
+	if apple == nil {
+		t.Fatal("no apple server")
+	}
+	if apple.URL != "http://127.0.0.1:11535/v1" || LocalServers[len(LocalServers)-1].Name != "apple" {
+		t.Fatalf("want the apple helper last at 127.0.0.1:11535, got %+v", LocalServers)
+	}
+}
+
+func TestDetectFindsTheAppleHelperOnlyWhenTheModelIsAvailable(t *testing.T) {
+	var available atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !available.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": "Apple Intelligence is off"}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "apple-on-device"}}})
+	}))
+	defer srv.Close()
+	servers := []Server{{Name: "apple", URL: srv.URL + "/v1"}}
+
+	if got := Detect(context.Background(), servers); got[0].Found {
+		t.Fatalf("found while unavailable: %+v", got)
+	}
+	available.Store(true)
+	got := Detect(context.Background(), servers)
+	if !got[0].Found || got[0].Model != "apple-on-device" {
+		t.Fatalf("got %+v", got)
+	}
+
+	data, err := Render(InitOptions{Servers: got, Downloads: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse("init.yaml", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Folders[0].Provider != "apple" || cfg.Providers["apple"].Model != "apple-on-device" {
+		t.Fatalf("unexpected config:\n%s", data)
 	}
 }
