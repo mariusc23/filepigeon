@@ -1,0 +1,11 @@
+[Unit]
+Description=filepigeon: organize watched folders and serve the web UI
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/filepigeon serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

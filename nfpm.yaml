@@ -1,0 +1,26 @@
+name: filepigeon
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: utils
+priority: optional
+maintainer: Marius Craciunoiu <m@m23.io>
+description: |-
+  Keep folders such as Downloads and Desktop in order.
+  Rules decide first; for the files that no rule decides, a local or
+  OpenAI-compatible language model reads the file and picks a category.
+  Runs as a CLI and as a background server with a web UI.
+homepage: https://git.m23.sh/marius/filepigeon
+contents:
+  - src: ./dist/filepigeon-linux-${ARCH}
+    dst: /usr/bin/filepigeon
+    # nfpm substitutes ${ARCH} in contents only with expand.
+    expand: true
+  - src: ./packaging/filepigeon.service
+    dst: /usr/lib/systemd/user/filepigeon.service
+  - src: ./dist/completions/filepigeon.bash
+    dst: /usr/share/bash-completion/completions/filepigeon
+  - src: ./dist/completions/_filepigeon
+    dst: /usr/share/zsh/vendor-completions/_filepigeon
+  - src: ./dist/completions/filepigeon.fish
+    dst: /usr/share/fish/vendor_completions.d/filepigeon.fish

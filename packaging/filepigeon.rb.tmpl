@@ -1,0 +1,26 @@
+class Filepigeon < Formula
+  desc "Organize folders with rules and local or cloud LLMs"
+  homepage "https://git.m23.sh/marius/filepigeon"
+  url "${URL}"
+  version "${VERSION}"
+  sha256 "${SHA256}"
+
+  depends_on arch: :arm64
+  depends_on :macos
+
+  def install
+    bin.install "filepigeon"
+    generate_completions_from_executable(bin/"filepigeon", "completion")
+  end
+
+  service do
+    run [opt_bin/"filepigeon", "serve"]
+    keep_alive true
+    log_path var/"log/filepigeon.log"
+    error_log_path var/"log/filepigeon.log"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/filepigeon --version")
+  end
+end

@@ -1,0 +1,99 @@
+name: Release
+
+"on":
+  push:
+    tags: ["v*"]
+
+env:
+  GO_VERSION: 1.27.4
+  GO_SHA256: 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+  NFPM_VERSION: v2.49.0
+  GOTOOLCHAIN: local
+  GOPRIVATE: github.com/mariusc23/pho
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Go
+        run: |
+          archive=$(mktemp)
+          curl -sSfLo "$archive" "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
+          echo "${GO_SHA256}  ${archive}" | sha256sum -c -
+          tar -C /usr/local -xzf "$archive"
+          rm "$archive"
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+
+      - name: Read the private pho module from Forgejo
+        env:
+          TOKEN: ${{ secrets.PHO_READ_TOKEN }}
+        run: |
+          git config --global \
+            url."https://forgejo-ci:${TOKEN}@git.m23.sh/marius/pho".insteadOf \
+            https://github.com/mariusc23/pho
+
+      - run: go vet ./...
+      - run: go test ./...
+
+      - name: Build
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/arm64; do
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" \
+              go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}" \
+              -o "dist/filepigeon-${target%/*}-${target#*/}" ./cmd/filepigeon
+          done
+
+      - name: Generate shell completions
+        run: |
+          mkdir -p dist/completions
+          dist/filepigeon-linux-amd64 completion bash > dist/completions/filepigeon.bash
+          dist/filepigeon-linux-amd64 completion zsh > dist/completions/_filepigeon
+          dist/filepigeon-linux-amd64 completion fish > dist/completions/filepigeon.fish
+
+      - name: Package
+        run: |
+          go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}"
+          for arch in amd64 arm64; do
+            VERSION="${GITHUB_REF_NAME#v}" ARCH="$arch" "$(go env GOPATH)/bin/nfpm" \
+              package -p deb -f nfpm.yaml -t dist/
+          done
+
+      - name: Fetch publish-deb action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: marius/publish-deb
+          ref: e7a86f167599434faf0a10bff1135cbfebe1cd00
+          token: ${{ secrets.ACTIONS_CHECKOUT_TOKEN }}
+          path: .publish-deb
+
+      - name: Publish to apt repo
+        uses: ./.publish-deb
+        with:
+          files: dist/*.deb
+          endpoint: ${{ vars.APT_R2_ENDPOINT }}
+          gpg-key: ${{ secrets.APT_GPG_KEY }}
+          access-key-id: ${{ secrets.APT_R2_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.APT_R2_SECRET_ACCESS_KEY }}
+
+      - name: Fetch publish-brew action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: marius/publish-brew
+          ref: 321b05f0f84a62b405275cac86c755ecfd7d857f
+          token: ${{ secrets.ACTIONS_CHECKOUT_TOKEN }}
+          path: .publish-brew
+
+      - name: Publish to Homebrew tap
+        uses: ./.publish-brew
+        with:
+          binary: dist/filepigeon-darwin-arm64
+          name: filepigeon
+          version: ${{ github.ref_name }}
+          formula-template: packaging/filepigeon.rb.tmpl
+          endpoint: ${{ vars.HOMEBREW_R2_ENDPOINT }}
+          access-key-id: ${{ secrets.HOMEBREW_R2_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.HOMEBREW_R2_SECRET_ACCESS_KEY }}
+          tap-token: ${{ secrets.HOMEBREW_TAP_PUSH_TOKEN }}
