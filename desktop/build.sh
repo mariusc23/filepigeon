@@ -13,9 +13,15 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # Match LSMinimumSystemVersion in Info.plist.
 export MACOSX_DEPLOYMENT_TARGET=13.0
 export CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
-go build -tags desktop -trimpath -o "$app/Contents/MacOS/filepigeon" ./cmd/filepigeon
+
+version=$(git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null || echo v0.0.0)
+version=${version#v}
+# CFBundleShortVersionString takes only numbers and periods.
+short_version=${version%%-*}
+
+go build -tags desktop -trimpath -ldflags "-X main.version=$version" -o "$app/Contents/MacOS/filepigeon" ./cmd/filepigeon
 sh desktop/fm/build.sh "$app/Contents/MacOS/filepigeon-fm" >/dev/null
-sed "s/@BUILD@/$(git rev-list --count HEAD)/" desktop/Info.plist >"$app/Contents/Info.plist"
+sed -e "s/@BUILD@/$(git rev-list --count HEAD)/" -e "s/@VERSION@/$short_version/" desktop/Info.plist >"$app/Contents/Info.plist"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

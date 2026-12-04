@@ -49,6 +49,7 @@ func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:          "filepigeon",
 		Short:        "Organize files with rules and local or cloud LLMs",
+		Version:      appVersion(),
 		SilenceUsage: true,
 	}
 	root.PersistentFlags().StringVar(&a.configPath, "config", "", "config file (default "+config.DefaultPath()+")")
