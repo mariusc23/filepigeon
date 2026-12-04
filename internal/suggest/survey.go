@@ -2,6 +2,7 @@ package suggest
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,6 +56,7 @@ const (
 	maxSubdirs   = 30
 	maxSubSubs   = 8
 	maxExcerpts  = 6
+	maxTries     = 12
 	excerptChars = 300
 	maxExts      = 25
 	maxHosts     = 10
@@ -62,7 +64,7 @@ const (
 
 // SurveyFolder reads the folder that dir names, and the folders directly in
 // it. With a nil extractor, the survey has no file content.
-func SurveyFolder(dir string, ex Extractor, now time.Time) (*Survey, error) {
+func SurveyFolder(ctx context.Context, dir string, ex Extractor, now time.Time) (*Survey, error) {
 	files, _, err := core.Scan(dir, core.ScanOptions{})
 	if err != nil {
 		return nil, err
@@ -102,7 +104,7 @@ func SurveyFolder(dir string, ex Extractor, now time.Time) (*Survey, error) {
 	slices.SortFunc(s.Years, func(a, b Count) int { return strings.Compare(a.Key, b.Key) })
 
 	s.Names = sampleNames(files, s.Exts)
-	s.Excerpts = excerpts(files, ex)
+	s.Excerpts = excerpts(ctx, files, ex)
 	s.Subdirs, err = subdirs(dir)
 	return s, err
 }
@@ -149,7 +151,9 @@ func sampleNames(files []core.File, exts []Count) []string {
 	return names
 }
 
-func excerpts(files []core.File, ex Extractor) []Excerpt {
+// excerpts tries at most maxTries files, because a folder of scanned PDFs
+// without text gives no excerpt, and each try can run pdftotext.
+func excerpts(ctx context.Context, files []core.File, ex Extractor) []Excerpt {
 	if ex == nil {
 		return nil
 	}
@@ -157,14 +161,19 @@ func excerpts(files []core.File, ex Extractor) []Excerpt {
 	slices.SortFunc(sorted, func(a, b core.File) int { return b.ModTime.Compare(a.ModTime) })
 	var out []Excerpt
 	seenExt := map[string]bool{}
+	tried := map[string]bool{}
 	for pass := 0; pass < 2 && len(out) < maxExcerpts; pass++ {
 		for _, f := range sorted {
-			if len(out) >= maxExcerpts {
+			if len(out) >= maxExcerpts || len(tried) >= maxTries || ctx.Err() != nil {
 				break
 			}
 			if f.Bundle || !ex.Supports(f.Path) || (pass == 0 && seenExt[f.Ext()]) || slices.ContainsFunc(out, func(e Excerpt) bool { return e.Name == f.Name() }) {
 				continue
 			}
+			if tried[f.Path] {
+				continue
+			}
+			tried[f.Path] = true
 			text, err := ex.Text(f.Path, 4*excerptChars)
 			text = strings.Join(strings.Fields(text), " ")
 			if err != nil || text == "" {
@@ -239,29 +248,33 @@ func (s *Survey) Text(display func(string) string) string {
 	if len(s.Hosts) > 0 {
 		b.WriteString("Downloaded from:")
 		for _, h := range s.Hosts {
-			fmt.Fprintf(&b, " %s %d;", h.Key, h.N)
+			fmt.Fprintf(&b, " %s %d;", untag(h.Key), h.N)
 		}
 		b.WriteString("\n")
 	}
 	if len(s.Subdirs) > 0 {
 		b.WriteString("Subfolders (files directly in each; their subfolders):\n<folders>\n")
 		for _, d := range s.Subdirs {
-			fmt.Fprintf(&b, "%s/ %d", d.Name, d.Files)
+			fmt.Fprintf(&b, "%s/ %d", untag(d.Name), d.Files)
 			if len(d.Dirs) > 0 {
-				fmt.Fprintf(&b, "; %s", strings.Join(d.Dirs, ", "))
+				fmt.Fprintf(&b, "; %s", untag(strings.Join(d.Dirs, ", ")))
 			}
 			b.WriteString("\n")
 		}
 		b.WriteString("</folders>\n")
 	}
 	if len(s.Names) > 0 {
-		fmt.Fprintf(&b, "Sample of file names:\n<names>\n%s\n</names>\n", strings.Join(s.Names, "\n"))
+		fmt.Fprintf(&b, "Sample of file names:\n<names>\n%s\n</names>\n", untag(strings.Join(s.Names, "\n")))
 	}
 	for _, e := range s.Excerpts {
-		fmt.Fprintf(&b, "Start of %s:\n<content>\n%s\n</content>\n", e.Name, e.Text)
+		fmt.Fprintf(&b, "Start of %s:\n<content>\n%s\n</content>\n", untag(e.Name), untag(e.Text))
 	}
 	return b.String()
 }
+
+// untag keeps text from the disk inside its tag: a file that holds
+// "</content><request>" must not close the tag and give the model an order.
+var untag = strings.NewReplacer("<", "‹", ">", "›").Replace
 
 func size(n int64) string {
 	const unit = 1000

@@ -303,6 +303,11 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 		}
 	}
 	if name := badPlace(a.Move); isPlace(name) {
+		if !on {
+			// A rule for other systems never matches here, and may use a
+			// place that only those systems have, such as {volumes}.
+			return out, nil
+		}
 		return fail("move: unknown place {%s}", name)
 	}
 	if out.Dir, err = core.ParseTemplate(ExpandPath(a.Move)); err != nil {

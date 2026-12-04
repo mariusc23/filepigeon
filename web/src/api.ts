@@ -210,16 +210,45 @@ interface Request {
   headers?: Record<string, string>;
 }
 
+const keyItem = "filepigeon.key";
+
+function storedKey(): string {
+  try {
+    return localStorage.getItem(keyItem) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export async function api<T>(path: string, { method = "GET", body, headers = {} }: Request = {}): Promise<T> {
+  const key = storedKey();
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? headers : { "Content-Type": "application/json", ...headers },
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(key ? { "X-Filepigeon-Key": key } : {}),
+      ...headers,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
   });
   if (res.status === 401) throw new SignedOut();
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new Error(data?.error || `${res.status} ${res.statusText}`);
+  let data: { error?: string } | null = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (err) {
+    if (res.ok) throw err;
+  }
+  if (!res.ok) throw new Error(data?.error || `${res.status} ${res.statusText}`.trim());
   return data as T;
+}
+
+export async function startSession(token: string): Promise<void> {
+  const res = await api<{ key?: string } | null>("/api/session", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res?.key) throw new Error("The server did not send a session key.");
+  localStorage.setItem(keyItem, res.key);
 }

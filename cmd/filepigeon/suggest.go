@@ -139,7 +139,11 @@ func (a *app) suggest(ctx context.Context, in suggestInput, store *state.Store) 
 		if info, err := os.Stat(req.Folder); err != nil || !info.IsDir() {
 			return server.SuggestResult{}, fmt.Errorf("%s is not a folder", req.Folder)
 		}
-		folder, _ = cfg.Folder(req.Folder)
+		var exact bool
+		folder, exact = folderOf(cfg, req.Folder)
+		if exact {
+			req.Folder = folder.Path
+		}
 	}
 
 	name, provider, err := chooseProvider(cfg, in.provider, folder)
@@ -156,7 +160,7 @@ func (a *app) suggest(ctx context.Context, in suggestInput, store *state.Store) 
 		if !in.metadataOnly && !folder.MetadataOnly {
 			ex = extract.Default()
 		}
-		if req.Survey, err = suggest.SurveyFolder(req.Folder, ex, time.Now()); err != nil {
+		if req.Survey, err = suggest.SurveyFolder(ctx, req.Folder, ex, time.Now()); err != nil {
 			return server.SuggestResult{}, err
 		}
 	}
@@ -186,6 +190,24 @@ func (a *app) suggest(ctx context.Context, in suggestInput, store *state.Store) 
 		out.Previews = append(out.Previews, pv)
 	}
 	return out, nil
+}
+
+// folderOf returns the folder of cfg that is dir, or else the nearest folder
+// that holds dir, so that its provider and metadata_only apply. It compares
+// folders on the disk, because macOS and Windows ignore the case of names.
+func folderOf(cfg *config.Config, dir string) (f config.Folder, exact bool) {
+	for d := dir; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(d); err == nil {
+			for _, f := range cfg.Folders {
+				if fi, err := os.Stat(f.Path); err == nil && os.SameFile(info, fi) {
+					return f, d == dir
+				}
+			}
+		}
+		if filepath.Dir(d) == d {
+			return config.Folder{}, false
+		}
+	}
 }
 
 // chooseProvider picks the provider that writes the draft: the one asked

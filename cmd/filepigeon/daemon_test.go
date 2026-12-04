@@ -118,12 +118,16 @@ func (r *rig) browser(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	var session struct{ Key string }
+	if err := json.NewDecoder(resp.Body).Decode(&session); err != nil {
+		t.Fatal(err)
+	}
 	cookies := resp.Cookies()
 	if len(cookies) != 1 {
 		t.Fatalf("session cookies = %v", cookies)
 	}
-	return map[string]string{"Cookie": cookies[0].Name + "=" + cookies[0].Value, "Origin": r.base}
+	return map[string]string{"Cookie": cookies[0].Name + "=" + cookies[0].Value, "Origin": r.base, "X-Filepigeon-Key": session.Key}
 }
 
 func eventually(d time.Duration, ok func() bool) bool {

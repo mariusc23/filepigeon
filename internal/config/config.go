@@ -73,6 +73,10 @@ type Folder struct {
 	// OS limits the folder to some systems. Parse leaves out a folder that
 	// is for other systems.
 	OS StringList `yaml:"os"`
+	// Index is the position of the folder in the file. It is not always the
+	// position in Config.Folders, because Parse leaves out folders for other
+	// systems. Use Index to edit the text.
+	Index int `yaml:"-"`
 }
 
 type Categories []core.Category
@@ -128,7 +132,8 @@ func Parse(path string, data []byte) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	var here []Folder
-	for _, f := range cfg.Folders {
+	for i, f := range cfg.Folders {
+		f.Index = i
 		on, err := onThisOS(f.OS)
 		if err != nil {
 			return nil, fmt.Errorf("%s: folder %s: %w", path, f.Path, err)

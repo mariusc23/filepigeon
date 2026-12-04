@@ -1,8 +1,10 @@
-import { useEffect, useState } from "preact/hooks";
-import { api, SignedOut, type Providers, type RecipeAddResult, type RecipeInfo } from "../api";
+import { useEffect, useMemo, useState } from "preact/hooks";
+import { api, SignedOut, type RecipeAddResult, type RecipeInfo } from "../api";
 import { configStore } from "../configstore";
 import { useApp, useCan, useTilde } from "../context";
 import { Icon } from "../icons";
+import { useStore } from "../store";
+import { definedNames } from "../yamlpath";
 import s from "./recipes.module.css";
 
 // A recipe goes into the editor text only. The editor saves it, so the
@@ -10,15 +12,15 @@ import s from "./recipes.module.css";
 export function RecipesPanel() {
   const { fail } = useApp();
   const { configure } = useCan();
+  const { draft } = useStore(configStore);
   const [list, setList] = useState<RecipeInfo[] | null>(null);
-  const [providers, setProviders] = useState<string[]>([]);
+  const providers = useMemo(() => definedNames(draft ?? "", "providers"), [draft]);
   const [open, setOpen] = useState("");
   const [others, setOthers] = useState(false);
 
   useEffect(() => {
     if (!configure) return;
     api<RecipeInfo[]>("/api/recipes").then(setList, fail);
-    api<Providers>("/api/providers").then((p) => setProviders(p.configured.map((c) => c.name)), fail);
   }, [configure, fail]);
   if (!configure || !list) return null;
 

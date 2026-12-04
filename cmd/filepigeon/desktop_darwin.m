@@ -20,7 +20,12 @@ static BOOL sendFiles(NSPasteboard *pb) {
 	if (paths.count == 0) {
 		return NO;
 	}
-	fpOrganize((char *)[[paths componentsJoinedByString:@"\n"] UTF8String]);
+	char **list = malloc(paths.count * sizeof(char *));
+	for (NSUInteger i = 0; i < paths.count; i++) {
+		list[i] = (char *)paths[i].fileSystemRepresentation;
+	}
+	fpOrganize(list, (int)paths.count);
+	free(list);
 	return YES;
 }
 

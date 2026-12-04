@@ -79,9 +79,9 @@ func (s *Server) setConfig(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		for i, f := range cfg.Folders {
+		for _, f := range cfg.Folders {
 			if f.Path == req.Folder {
-				return config.SetScalar(data, append([]any{"folders", i}, path...), req.Value)
+				return config.SetScalar(data, append([]any{"folders", f.Index}, path...), req.Value)
 			}
 		}
 		return nil, fmt.Errorf("%s is not in the config", req.Folder)
@@ -153,6 +153,10 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Preview == nil {
 		writeError(w, http.StatusNotImplemented, errors.New("preview is not available"))
+		return
+	}
+	if req.Model && limited(r) && s.webAccess() == config.AccessRead {
+		writeError(w, http.StatusForbidden, errors.New("read access cannot ask the model; preview without it"))
 		return
 	}
 	data := []byte(req.YAML)

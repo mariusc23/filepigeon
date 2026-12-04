@@ -122,6 +122,25 @@ func (s *Store) SyncQueue(folder string, scanned []string, groups [][]core.Actio
 			return 0, err
 		}
 		r, found := existing[path]
+		if !found {
+			// Paths are unique in the queue, and another folder can plan
+			// the same file, such as an outer recursive folder. Its row
+			// keeps its rejection and its ID.
+			r.path = path
+			err := tx.QueryRow(`SELECT id, size, mtime, actions, status FROM queue WHERE path = ?`, path).
+				Scan(&r.id, &r.sig.size, &r.sig.mtime, &r.actions, &r.status)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+			case err != nil:
+				return 0, err
+			case r.status == StatusRejected && r.sig != sig:
+				if _, err := tx.Exec(`DELETE FROM queue WHERE id = ?`, r.id); err != nil {
+					return 0, err
+				}
+			default:
+				found = true
+			}
+		}
 		switch {
 		case found && r.status == StatusRejected:
 			continue

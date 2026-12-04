@@ -120,7 +120,7 @@ func Run(r Recipe, fx Fixtures, dir string) ([]Failure, error) {
 		}
 		f := core.File{Path: filepath.Join(dir, ff.Name), Type: ff.Type, Source: ff.Source, Screenshot: ff.Screenshot}
 		if f.Type == "" {
-			f.Type, _, _ = strings.Cut(mime.TypeByExtension(filepath.Ext(ff.Name)), ";")
+			f.Type = fixtureType(ff.Name)
 		}
 		if f.ModTime, err = fixtureTime(ff.Modified, now); err != nil {
 			return nil, fmt.Errorf("%s: modified: %w", ff.Name, err)
@@ -179,6 +179,22 @@ func outcome(d core.Decision, f core.File, dir string) string {
 		name = f.Name()
 	}
 	return filepath.Clean(filepath.Join(folder, name))
+}
+
+// fixtureTypes are types that the mime package knows only from the system's
+// MIME database, so that fixtures give the same result on every computer.
+var fixtureTypes = map[string]string{
+	".heic": "image/heic", ".m4a": "audio/mp4", ".mkv": "video/x-matroska", ".mov": "video/quicktime",
+	".mp3": "audio/mpeg", ".mp4": "video/mp4", ".txt": "text/plain", ".wav": "audio/wav", ".zip": "application/zip",
+}
+
+func fixtureType(name string) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	if t, ok := fixtureTypes[ext]; ok {
+		return t
+	}
+	t, _, _ := strings.Cut(mime.TypeByExtension(ext), ";")
+	return t
 }
 
 type fixtureModel map[string]core.Answer

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
@@ -73,6 +74,9 @@ type desktop struct {
 	client *client
 	paused bool
 	window *application.WebviewWindow
+	// windowBase is the daemon that the window shows. Only the main thread
+	// uses it.
+	windowBase string
 }
 
 func (a *app) runApp(ctx context.Context) error {
@@ -97,7 +101,11 @@ func (a *app) runApp(ctx context.Context) error {
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) { d.show("") },
 		},
 		OnShutdown: func() {
+			// connect adds to daemons only while it holds mu and the
+			// context is live, so Wait cannot miss a daemon.
+			d.mu.Lock()
 			stop()
+			d.mu.Unlock()
 			stopped := make(chan struct{})
 			go func() {
 				d.daemons.Wait()
@@ -198,8 +206,14 @@ func (d *desktop) connect() {
 	var retry time.Time
 	for d.ctx.Err() == nil {
 		if own == nil && time.Now().After(retry) && !d.a.daemonLocked() {
-			own = make(chan error, 1)
+			d.mu.Lock()
+			if d.ctx.Err() != nil {
+				d.mu.Unlock()
+				return
+			}
 			d.daemons.Add(1)
+			d.mu.Unlock()
+			own = make(chan error, 1)
 			go func(done chan<- error) {
 				defer d.daemons.Done()
 				defer startAppleHelper()()
@@ -226,6 +240,7 @@ func (d *desktop) connect() {
 		d.mu.Lock()
 		d.client = c
 		d.mu.Unlock()
+		application.InvokeAsync(func() { d.follow(c, "") })
 		d.setOnline(true)
 		d.refresh()
 		err := followEvents(d.ctx, c, func(e daemonEvent) {
@@ -417,14 +432,15 @@ func (d *desktop) show(route string) {
 				Height:    800,
 				MinWidth:  420,
 				MinHeight: 480,
-				URL:       c.base + "/#token=" + url.QueryEscape(c.token) + "&to=" + url.QueryEscape(to),
+				URL:       windowURL(c, to),
 			})
+			d.windowBase = c.base
 			d.window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 				d.window.Hide()
 				e.Cancel()
 				application.InvokeAsync(func() { showInAppSwitcher(false) })
 			})
-		} else if route != "" {
+		} else if !d.follow(c, route) && route != "" {
 			d.window.ExecJS(fmt.Sprintf("location.hash = %q", route))
 		}
 		showInAppSwitcher(true)
@@ -432,6 +448,22 @@ func (d *desktop) show(route string) {
 		d.window.Focus()
 		d.app.Show()
 	})
+}
+
+// follow loads the UI of the daemon c in the window when the window shows
+// another daemon, for example one that stopped. It runs on the main thread
+// and returns true when it loads the window.
+func (d *desktop) follow(c *client, route string) bool {
+	if d.window == nil || d.windowBase == c.base {
+		return false
+	}
+	d.window.SetURL(windowURL(c, cmp.Or(route, "review")))
+	d.windowBase = c.base
+	return true
+}
+
+func windowURL(c *client, to string) string {
+	return c.base + "/#token=" + url.QueryEscape(c.token) + "&to=" + url.QueryEscape(to)
 }
 
 const (

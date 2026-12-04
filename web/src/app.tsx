@@ -3,7 +3,7 @@ import "./tokens.css";
 import "./base.css";
 import { render, type ComponentType } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, SignedOut, type QueueItem, type ServerEvent, type Status } from "./api";
+import { api, SignedOut, startSession, type QueueItem, type ServerEvent, type Status } from "./api";
 import { onConfigEvent } from "./configstore";
 import { Empty } from "./components";
 import { AppContext, type App as AppValue } from "./context";
@@ -60,6 +60,7 @@ function App() {
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const main = useRef<HTMLElement>(null);
   const noteTimer = useRef<number>(undefined);
+  const reloads = useRef(0);
 
   const toast = useCallback((text: string, error = false) => {
     setNote({ text, error });
@@ -76,13 +77,15 @@ function App() {
   );
 
   const reload = useCallback(async () => {
+    const n = ++reloads.current;
     try {
       const [st, q] = await Promise.all([api<Status>("/api/status"), api<QueueItem[]>("/api/queue")]);
+      if (n !== reloads.current) return;
       setStatus(st);
       setQueue(q);
       setTick((t) => t + 1);
     } catch (err) {
-      fail(err);
+      if (n === reloads.current) fail(err);
     }
   }, [fail]);
 
@@ -111,19 +114,21 @@ function App() {
         history.replaceState(null, "", location.pathname + "#" + (params.get("to") ?? "review"));
         setRoute(route());
         try {
-          await api("/api/session", { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+          await startSession(token);
         } catch (err) {
           fail(err);
         }
       }
       await reload();
+      // EventSource cannot send the session key header, so the server does
+      // not ask for it on this stream.
       events = new EventSource("/api/events");
       events.onopen = () => setLive(true);
       events.onerror = () => setLive(false);
       events.onmessage = (e) => {
         const event: ServerEvent = JSON.parse(e.data);
         if (event.type === "config") {
-          const error = onConfigEvent(event.data ?? {});
+          const error = onConfigEvent(event.data ?? {}, fail);
           if (error && viewName() !== "config") toast(error, true);
           setConfigTick((t) => t + 1);
         }

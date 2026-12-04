@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mariusc23/filepigeon/internal/core"
 )
@@ -156,7 +157,7 @@ func TestCachedMissesWhenAFileTypeGetsAnExtractor(t *testing.T) {
 }
 
 func TestChatJSONMarksServerWideErrorsAsModelUnavailable(t *testing.T) {
-	for code, down := range map[int]bool{400: false, 401: true, 404: true, 500: true} {
+	for code, down := range map[int]bool{400: false, 401: true, 404: true, 422: false, 500: true} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "no", code)
 		}))
@@ -199,5 +200,19 @@ func TestChatJSONReportsOpenAIErrorMessagesAndKeepsFileErrorsPerFile(t *testing.
 		if !strings.HasSuffix(err.Error(), ": "+c.msg) {
 			t.Errorf("status %d: want the message from the body, got %q", c.code, err)
 		}
+	}
+}
+
+func TestChatJSONKeepsATimeoutOnOneFilePerFile(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+	c := &Client{BaseURL: srv.URL, HTTP: &http.Client{Timeout: 50 * time.Millisecond}}
+	err := c.ChatJSON(context.Background(), "", "", "x", map[string]any{}, &struct{}{})
+	if err == nil || errors.Is(err, core.ErrModelUnavailable) {
+		t.Fatalf("a slow answer stopped the folder: %v", err)
 	}
 }

@@ -143,9 +143,16 @@ func build(raw []byte, req Request, base *config.Config) (Result, error) {
 	if req.Folder != "" && !slices.ContainsFunc(d.Folders, func(f config.DraftFolder) bool { return samePath(f.Path, req.Folder) }) {
 		return Result{}, fmt.Errorf("folders must have an entry with path %s", req.Display(req.Folder))
 	}
+	// The survey puts text from the files into the prompt, and that text can
+	// try to steer the model. Thus a draft for a folder changes only that
+	// folder and replaces no rule that other folders use.
+	if i := slices.IndexFunc(d.Folders, func(f config.DraftFolder) bool { return !samePath(f.Path, req.Folder) }); req.Folder != "" && i >= 0 {
+		return Result{}, fmt.Errorf("folders may only have the entry with path %s, not %s", req.Display(req.Folder), d.Folders[i].Path)
+	}
 	fillProvider(&d, base, req.Provider)
 
-	merged, d, err := config.Merge(req.Config, d, config.MergeOptions{Replace: strings.TrimSpace(req.Prompt) != ""})
+	replace := strings.TrimSpace(req.Prompt) != "" && req.Folder == ""
+	merged, d, err := config.Merge(req.Config, d, config.MergeOptions{Replace: replace})
 	if err != nil {
 		return Result{}, err
 	}

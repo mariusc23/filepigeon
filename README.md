@@ -203,7 +203,8 @@ filepigeon suggest --prompt "put invoices by year under Documents"
 ```
 
 The draft is checked and previewed, and nothing is saved: the YAML goes to
-stdout.
+stdout. The Folders screen of the web UI does the same, and can put the
+draft in the config editor, where you check it and save it.
 
 ## Providers
 

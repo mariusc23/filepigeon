@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 
@@ -55,13 +57,22 @@ func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, 
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		// A server that took the request but did not answer in time is
+		// slow on this file. The next file can work, so this is not a
+		// server that is down.
+		var ne net.Error
+		var op *net.OpError
+		if ctx.Err() == nil && errors.As(err, &ne) && ne.Timeout() && !(errors.As(err, &op) && op.Op == "dial") {
+			return fmt.Errorf("llm: no answer in time: %w", err)
+		}
 		return fmt.Errorf("%w: %w", core.ErrModelUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		err := fmt.Errorf("llm: %s: %s", resp.Status, errorMessage(msg))
-		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
+		switch resp.StatusCode {
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 			return err
 		}
 		return fmt.Errorf("%w: %w", core.ErrModelUnavailable, err)

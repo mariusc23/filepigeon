@@ -12,6 +12,10 @@ export interface Cursor {
   rest: string;
   flow: boolean;
   template?: { from: number; partial: string };
+  // The offset of the "{" before the cursor when the cursor is on the first
+  // key of a flow mapping. A plain "{" before a place name opens a flow
+  // mapping, so a place replaces the text from here.
+  brace?: number;
   siblings: string[];
   indent: number;
   // The cursor is on the line of a key, but at no place that takes a
@@ -90,6 +94,40 @@ function templateAt(token: string, offset: number): Cursor["template"] {
   return { from: offset + open + 1, partial };
 }
 
+function keyPath(lines: string[], l: number, found: Item[]): string[] {
+  const first = found[0];
+  const dashes = found.filter((it) => it.key === undefined);
+  if (!first) return [];
+  return [...ancestors(lines, l, first.col, dashes.length > 0), ...dashes.map(() => ITEM), found.at(-1)?.key ?? ""];
+}
+
+// openFlow finds a flow collection that an earlier line opened and that is
+// still open at the caret. Its lines can look like block keys, so it must
+// be found before the block rules apply.
+function openFlow(text: string, lines: string[], lineNo: number, caret: number, base: Base): Cursor | null | undefined {
+  const indent = /^ */.exec(lines[lineNo] ?? "")?.[0].length ?? 0;
+  let start = text.lastIndexOf("\n", caret - 1) + 1;
+  for (let l = lineNo - 1; l >= 0; l--) {
+    const line = lines[l] ?? "";
+    start -= line.length + 1;
+    const found = items(line);
+    if (!found) continue;
+    const lead = found[0]?.col ?? /^ */.exec(line)?.[0].length ?? 0;
+    const last = found.at(-1);
+    if (last?.key !== undefined) {
+      const m = keyPattern.exec(line.slice(last.col));
+      const valueCol = last.col + (m?.[0].length ?? 0);
+      if (/[[{]/.test(line.slice(valueCol)) && flowCursor(line.slice(valueCol), 0, [], base).open) {
+        const scan = flowCursor(text.slice(start + valueCol, caret), start + valueCol, keyPath(lines, l, found), base);
+        if (scan.open) return scan.cursor;
+      }
+      if (lead === 0) return undefined;
+    }
+    if (lead < indent) return undefined;
+  }
+  return undefined;
+}
+
 export function cursorAt(text: string, caret: number): Cursor | null {
   const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
   let lineEnd = text.indexOf("\n", caret);
@@ -100,6 +138,9 @@ export function cursorAt(text: string, caret: number): Cursor | null {
   const lines = text.split("\n");
   const lineNo = text.slice(0, lineStart).split("\n").length - 1;
   const after = /^[\w.-]*/.exec(line.slice(col))?.[0] ?? "";
+
+  const inFlow = openFlow(text, lines, lineNo, caret, { to: caret + after.length, rest: after, indent: 0 });
+  if (inFlow !== undefined) return inFlow;
 
   let i = 0;
   while (prefix[i] === " ") i++;
@@ -136,7 +177,7 @@ export function cursorAt(text: string, caret: number): Cursor | null {
   const key = m[2] ?? m[3] ?? m[1] ?? "";
   const valueStart = lineStart + contentCol + m[0].length;
   return (
-    flowCursor(text.slice(valueStart, caret), valueStart, [...path, key], base) ?? {
+    flowCursor(text.slice(valueStart, caret), valueStart, [...path, key], base).cursor ?? {
       ...base,
       path: [...path, key],
       want: "value",
@@ -152,11 +193,21 @@ export function cursorAt(text: string, caret: number): Cursor | null {
 
 interface Frame {
   open: "{" | "[";
+  at: number;
   path: string[];
   keys: string[];
 }
 
-function flowCursor(value: string, offset: number, keyPath: string[], base: Pick<Cursor, "to" | "rest" | "indent">): Cursor | null {
+type Base = Pick<Cursor, "to" | "rest" | "indent">;
+
+// flowCursor reads the value of a key up to the caret. open is true when a
+// flow collection in it is not closed at the caret.
+function flowCursor(
+  value: string,
+  offset: number,
+  keyPath: string[],
+  base: Base,
+): { open: boolean; cursor: Cursor | null } {
   const frames: Frame[] = [];
   let valuePath = keyPath;
   let want: Cursor["want"] = "value";
@@ -175,18 +226,24 @@ function flowCursor(value: string, offset: number, keyPath: string[], base: Pick
       quote = c;
       continue;
     }
-    if (c === "#" && (i === 0 || value[i - 1] === " ")) return null;
+    if (c === "#" && (i === 0 || /\s/.test(value[i - 1] ?? ""))) {
+      const end = value.indexOf("\n", i);
+      if (end < 0) return { open: frames.length > 0, cursor: null };
+      value = value.slice(0, i) + " ".repeat(end - i) + value.slice(end);
+      i = end - 1;
+      continue;
+    }
     const top = frames.at(-1);
     if (c === "{" && empty && !closed) {
-      frames.push({ open: "{", path: valuePath, keys: [] });
+      frames.push({ open: "{", at: i, path: valuePath, keys: [] });
       want = "key";
       start = i + 1;
     } else if (c === "[" && empty && !closed) {
       valuePath = [...valuePath, ITEM];
-      frames.push({ open: "[", path: valuePath, keys: [] });
+      frames.push({ open: "[", at: i, path: valuePath, keys: [] });
       want = "value";
       start = i + 1;
-    } else if (c === ":" && top?.open === "{" && want === "key" && (value[i + 1] ?? " ") === " ") {
+    } else if (c === ":" && top?.open === "{" && want === "key" && /^\s?$/.test(value[i + 1] ?? "")) {
       const key = value.slice(start, i).trim().replace(/^["']|["']$/g, "");
       top.keys.push(key);
       valuePath = [...top.path, key];
@@ -203,7 +260,8 @@ function flowCursor(value: string, offset: number, keyPath: string[], base: Pick
       start = i + 1;
     }
   }
-  if (closed) return null;
+  const open = frames.length > 0;
+  if (closed) return { open, cursor: null };
   const top = frames.at(-1);
   const raw = value.slice(start);
   const lead = raw.length - raw.trimStart().length;
@@ -215,28 +273,44 @@ function flowCursor(value: string, offset: number, keyPath: string[], base: Pick
   }
   const template = templateAt(token, tokenOffset);
   const partial = word.exec(token)?.[0] ?? "";
-  if (!template && (quote || partial.length !== token.length)) return null;
+  if (!template && (quote || partial.length !== token.length)) return { open, cursor: null };
+  const brace = top?.open === "{" && want === "key" && start === top.at + 1 && !quote ? offset + top.at : undefined;
   return {
-    ...base,
-    path: want === "key" && top ? top.path : valuePath,
-    want,
-    from: offset + value.length - partial.length,
-    partial,
-    flow: frames.length > 0,
-    template,
-    siblings: top?.keys ?? [],
+    open,
+    cursor: {
+      ...base,
+      path: want === "key" && top ? top.path : valuePath,
+      want,
+      from: offset + value.length - partial.length,
+      partial,
+      flow: open,
+      template,
+      brace,
+      siblings: top?.keys ?? [],
+    },
   };
+}
+
+function scalar(s: string): string {
+  const t = s.trim();
+  const quoted = /^"([^"]*)"|^'([^']*)'/.exec(t);
+  if (quoted) return quoted[1] ?? quoted[2] ?? "";
+  return t.replace(/(^|\s)#.*$/, "").trim();
 }
 
 export function definedNames(text: string, top: string): string[] {
   const lines = text.split("\n");
   const at = lines.findIndex((l) => new RegExp(`^${top}\\s*:`).test(l));
   if (at < 0) return [];
-  const inline = /:\s*\[([^\]]*)\]/.exec(lines[at] ?? "");
-  if (inline) {
-    return (inline[1] ?? "")
+  const open = /^[^:]*:\s*\[/.exec(lines[at] ?? "");
+  if (open) {
+    const body = [(lines[at] ?? "").slice(open[0].length)];
+    for (let l = at + 1; l < lines.length && !/^[^\s\]]/.test(lines[l] ?? ""); l++) body.push(lines[l] ?? "");
+    const list = body.map((l) => l.replace(/(^|\s)#.*$/, "")).join("\n");
+    return list
+      .slice(0, list.includes("]") ? list.indexOf("]") : list.length)
       .split(",")
-      .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+      .map(scalar)
       .filter(Boolean);
   }
   const out: string[] = [];
@@ -251,7 +325,7 @@ export function definedNames(text: string, top: string): string[] {
     if (first.col !== col) continue;
     if (first.key !== undefined) out.push(first.key);
     else {
-      const item = line.slice(col + 1).trim().replace(/^["']|["']$/g, "");
+      const item = scalar(line.slice(col + 1));
       if (item) out.push(item);
     }
   }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	osuser "os/user"
 	"path/filepath"
 )
 
@@ -9,6 +10,9 @@ func placeDir(name, home string) string {
 	switch name {
 	case "volumes":
 		user := os.Getenv("USER")
+		if u, err := osuser.Current(); user == "" && err == nil {
+			user = u.Username
+		}
 		for _, dir := range []string{"/run/media/" + user, "/media/" + user} {
 			if info, err := os.Stat(dir); err == nil && info.IsDir() {
 				return dir

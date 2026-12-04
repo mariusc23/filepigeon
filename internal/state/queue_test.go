@@ -213,3 +213,24 @@ func TestApproveKeepsFailedItemsWithTheirError(t *testing.T) {
 		t.Fatalf("queue %+v", left)
 	}
 }
+
+func TestARejectionHoldsWhenAnotherFolderPlansTheFile(t *testing.T) {
+	s := open(t)
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "inner")
+	a := filepath.Join(inner, "a.pdf")
+	writeFile(t, a, "x")
+
+	s.SyncQueue(inner, []string{a}, [][]core.Action{move(a, inner+"/Documents/a.pdf")})
+	items, _ := s.Queue(inner)
+	if err := s.Reject(items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	trash := [][]core.Action{{{Kind: core.KindTrash, From: a}}}
+	if n, err := s.SyncQueue(outer, []string{a}, trash); err != nil || n != 0 {
+		t.Fatalf("outer sync: %d, %v", n, err)
+	}
+	if got := queuedPaths(t, s, outer); len(got) != 0 {
+		t.Fatalf("rejected file came back in another folder: %v", got)
+	}
+}

@@ -4,7 +4,7 @@ import { api, SignedOut, type Action, type EditResult, type PreviewResult } from
 import { complete, type Completion } from "../complete";
 import { Empty, PageHeader, Reasons, Tags } from "../components";
 import { Icon } from "../icons";
-import { configStore, loadConfig, STALE } from "../configstore";
+import { configStore, fileText, loadConfig, STALE } from "../configstore";
 import { useApp, useCan, useTilde } from "../context";
 import { addedTags, base, fileActions, plural, rel, where } from "../format";
 import { useStore } from "../store";
@@ -51,6 +51,8 @@ function place(el: HTMLTextAreaElement, offset: number): Pick<Popup, "top" | "le
 // Typing opens the list only after a word, a template brace, or a place
 // where a value starts, so that plain typing and indenting stay quiet.
 const valueStart = /(: |\[|, |- |\{)$/;
+
+const caretKeys = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 
 function ruleLine(yaml: string, name: string): number {
   const lines = yaml.split("\n");
@@ -118,7 +120,10 @@ export function Config({ arg }: { arg: string }) {
   const save = async () => {
     configStore.set({ saving: true });
     try {
-      const res = await api<EditResult>("/api/config", { method: "PUT", body: { yaml: draft, version: cfg.version } });
+      const res = await api<EditResult>("/api/config", {
+        method: "PUT",
+        body: { yaml: fileText(draft), version: cfg.version },
+      });
       configStore.set({ version: res.version, saved: draft, error: res.reload_error ?? "" });
       if (!res.reload_error) toast("Saved the config. filepigeon uses it now.");
     } catch (err) {
@@ -160,6 +165,8 @@ export function Config({ arg }: { arg: string }) {
   const track = (e: Event) => {
     const el = e.currentTarget as HTMLTextAreaElement;
     setCaret(el.selectionStart);
+    const at = el.selectionStart;
+    if (popup && (at !== el.selectionEnd || at < popup.from || at > popup.to)) setPopup(null);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -182,6 +189,9 @@ export function Config({ arg }: { arg: string }) {
         setPopup(null);
         return;
       }
+      // A held key repeats without a keyup, so the caret can leave the
+      // replaced range before track sees it.
+      if (caretKeys.has(e.key)) setPopup(null);
     }
     if (e.ctrlKey && (e.key === " " || e.code === "Space")) {
       e.preventDefault();
@@ -226,7 +236,9 @@ export function Config({ arg }: { arg: string }) {
                 type="button"
                 class="quiet"
                 disabled={!dirty}
-                onClick={() => configStore.set({ draft: cfg.saved, error: "" })}
+                onClick={() =>
+                  cfg.stale ? loadConfig().catch(fail) : configStore.set({ draft: cfg.saved, error: "" })
+                }
               >
                 Discard changes
               </button>
@@ -358,7 +370,7 @@ type Outcome = { result: PreviewResult } | { error: string } | null;
 
 function Preview({ draft }: { draft: string }) {
   const { status, fail } = useApp();
-  const { configure } = useCan();
+  const { act, configure } = useCan();
   const tilde = useTilde();
   const [picked, setFolder] = useState("");
   const folder = picked || status.folders[0]?.path || "";
@@ -424,17 +436,19 @@ function Preview({ draft }: { draft: string }) {
               </option>
             ))}
           </select>
-          <label>
-            <input
-              type="checkbox"
-              checked={model}
-              onChange={(e) => {
-                setModel(e.currentTarget.checked);
-                run(draft, folder, e.currentTarget.checked);
-              }}
-            />
-            Ask the model
-          </label>
+          {act && (
+            <label>
+              <input
+                type="checkbox"
+                checked={model}
+                onChange={(e) => {
+                  setModel(e.currentTarget.checked);
+                  run(draft, folder, e.currentTarget.checked);
+                }}
+              />
+              Ask the model
+            </label>
+          )}
           <button type="button" disabled={!folder} onClick={() => run(draft, folder, model)}>
             <Icon name="play" />
             Preview

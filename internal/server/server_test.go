@@ -103,7 +103,7 @@ func (f *fixture) do(t *testing.T, method, path, body string, header map[string]
 var bearer = map[string]string{"Authorization": "Bearer secret"}
 
 func (f *fixture) cookie(kv ...string) map[string]string {
-	h := map[string]string{"Cookie": cookieName + "=" + f.server.sessionValue()}
+	h := map[string]string{"Cookie": cookieName + "=" + f.server.sessionValue(), keyHeader: f.server.requestKey()}
 	for i := 0; i+1 < len(kv); i += 2 {
 		h[kv[i]] = kv[i+1]
 	}
@@ -125,6 +125,9 @@ func TestAuthAndHostChecks(t *testing.T) {
 		{"bearer token", "GET", "/api/queue", bearer, 200},
 		{"rebinding host", "GET", "/", map[string]string{"Host": "evil.example:" + strings.Split(host, ":")[1]}, 421},
 		{"cookie GET", "GET", "/api/queue", f.cookie(), 200},
+		{"cookie GET without the key", "GET", "/api/queue", f.cookie(keyHeader, ""), 401},
+		{"cookie POST without the key", "POST", "/api/pause", f.cookie("Origin", "http://"+host, keyHeader, ""), 401},
+		{"key without the cookie", "POST", "/api/pause", map[string]string{keyHeader: f.server.requestKey(), "Origin": "http://" + host}, 401},
 		{"cookie POST without origin", "POST", "/api/pause", f.cookie(), 403},
 		{"cookie POST from another port", "POST", "/api/pause", f.cookie("Origin", "http://127.0.0.1:1"), 403},
 		{"cookie POST same origin", "POST", "/api/pause", f.cookie("Origin", "http://"+host), 204},
@@ -224,6 +227,9 @@ func TestPreviewUsesTheSavedConfigBelowFullAccess(t *testing.T) {
 		}
 	}
 	f.server.WebAccessOverride = config.AccessRead
+	if code, _ := f.do(t, "POST", "/api/preview", `{"model":true}`, browser); code != http.StatusForbidden {
+		t.Errorf("read access asked the model: %d", code)
+	}
 	f.do(t, "POST", "/api/preview", draft, bearer)
 	if got != "folders:\n  - path: /etc\n" {
 		t.Errorf("bearer at read: preview got %q", got)
@@ -238,10 +244,15 @@ func TestSessionSetsAStrictHttpOnlyCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	var body struct{ Key string }
+	json.NewDecoder(resp.Body).Decode(&body)
 	c := resp.Cookies()
-	if resp.StatusCode != 204 || len(c) != 1 || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
+	if resp.StatusCode != 200 || len(c) != 1 || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
 		t.Fatalf("%d %+v", resp.StatusCode, c)
+	}
+	if body.Key != f.server.requestKey() || body.Key == c[0].Value {
+		t.Fatalf("key %q", body.Key)
 	}
 }
 

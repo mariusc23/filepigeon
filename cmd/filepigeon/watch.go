@@ -48,7 +48,12 @@ type runResult struct {
 	// Waiting counts the files that wait for review after it.
 	Queued  int
 	Waiting int
-	Err     error
+	// Split counts the files in Files that also wait for review, such as a
+	// file that moved and waits for its rename.
+	Split int
+	// Failed counts the files that the run could not plan or apply.
+	Failed int
+	Err    error
 }
 
 func (o *daemonOptions) register(cmd *cobra.Command) {
@@ -119,7 +124,7 @@ func settle(ctx context.Context, t target, files []core.File, auto bool, store *
 	path, out := t.folder.Path, o.out
 	plan, err := t.planner.Build(ctx, files)
 	if err != nil {
-		return runResult{Folder: path, Err: err}
+		return runResult{Folder: path, Failed: len(files), Err: err}
 	}
 
 	now := core.Plan{ID: plan.ID, Created: plan.Created}
@@ -171,9 +176,20 @@ func settle(ctx context.Context, t target, files []core.File, auto bool, store *
 	}
 	done := now
 	done.Actions = now.Actions[:applied]
+	waits := map[string]bool{}
+	for _, g := range queue {
+		waits[g[0].From] = true
+	}
+	split := 0
+	for _, g := range done.Groups() {
+		if waits[g[len(g)-1].To] {
+			split++
+		}
+	}
 	return runResult{
-		Folder: path, PlanID: now.ID, Applied: applied, Files: len(done.Groups()), Queued: queued, Waiting: len(queue),
-		Err: errors.Join(plan.Err(), applyErr, syncErr),
+		Folder: path, PlanID: now.ID, Applied: applied, Files: len(done.Groups()), Split: split, Queued: queued, Waiting: len(queue),
+		Failed: len(failed) + len(now.Groups()) - len(done.Groups()),
+		Err:    errors.Join(plan.Err(), applyErr, syncErr),
 	}
 }
 

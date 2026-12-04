@@ -10,7 +10,7 @@ void fpRegisterServices(void);
 */
 import "C"
 
-import "strings"
+import "unsafe"
 
 // showInAppSwitcher puts the app in the Dock and in Cmd-Tab while its window
 // is open. Call it on the main thread.
@@ -35,8 +35,13 @@ func registerServices() {
 }
 
 //export fpOrganize
-func fpOrganize(paths *C.char) {
-	if onFiles != nil {
-		onFiles(strings.Split(C.GoString(paths), "\n"))
+func fpOrganize(list **C.char, n C.int) {
+	if onFiles == nil {
+		return
 	}
+	paths := make([]string, 0, int(n))
+	for _, p := range unsafe.Slice(list, int(n)) {
+		paths = append(paths, C.GoString(p))
+	}
+	onFiles(paths)
 }

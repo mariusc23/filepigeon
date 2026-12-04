@@ -65,6 +65,9 @@ struct Chat {
             schema = try SchemaConverter.convert(json, name: spec["name"] as? String ?? "response")
         }
         let maxTokens = (req["max_completion_tokens"] ?? req["max_tokens"]) as? Int
+        if let maxTokens, !(1...model.contextSize).contains(maxTokens) {
+            throw RequestError(status: 400, message: "max_tokens must be from 1 to the context size of \(model.contextSize)")
+        }
         let fitted = try await fit(instructions: instructions, prompt: prompt, schema: schema, responseTokens: maxTokens ?? defaultResponseTokens)
 
         var options = GenerationOptions(maximumResponseTokens: maxTokens)

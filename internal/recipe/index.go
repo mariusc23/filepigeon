@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -57,7 +60,21 @@ func BuildIndex(fsys fs.FS) (Index, error) {
 
 const maxDownload = 1 << 20
 
-var client = &http.Client{Timeout: 30 * time.Second}
+var client = &http.Client{
+	Timeout: 30 * time.Second,
+	// The checksums in the index protect a recipe only when the index and
+	// the recipe come from the host that the user named.
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		first := via[0].URL
+		if req.URL.Host != first.Host || first.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("redirect to %s: only redirects on %s are followed", req.URL.Redacted(), first.Host)
+		}
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	},
+}
 
 func get(ctx context.Context, u string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -80,6 +97,13 @@ func get(ctx context.Context, u string) ([]byte, error) {
 }
 
 func FetchIndex(ctx context.Context, indexURL string) (Index, error) {
+	u, err := url.Parse(indexURL)
+	if err != nil {
+		return Index{}, err
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || ip != nil && ip.IsLoopback())) {
+		return Index{}, fmt.Errorf("%s: use https, so that the checksums in the index can be trusted", u.Redacted())
+	}
 	data, err := get(ctx, indexURL)
 	if err != nil {
 		return Index{}, err
@@ -108,8 +132,8 @@ func Fetch(ctx context.Context, indexURL string, idx Index, name string) (Recipe
 		return Recipe{}, err
 	}
 	ref, err := url.Parse(entry.Path)
-	if err != nil || ref.IsAbs() || ref.Host != "" {
-		return Recipe{}, fmt.Errorf("recipe %s: the index path must be relative", name)
+	if err != nil || ref.IsAbs() || ref.Host != "" || path.IsAbs(ref.Path) || slices.Contains(strings.Split(ref.Path, "/"), "..") {
+		return Recipe{}, fmt.Errorf("recipe %s: the index path must be relative, inside the folder of the index", name)
 	}
 	fileURL := base.ResolveReference(ref).String()
 	data, err := get(ctx, fileURL)
@@ -120,5 +144,11 @@ func Fetch(ctx context.Context, indexURL string, idx Index, name string) (Recipe
 	if hex.EncodeToString(sum[:]) != entry.SHA256 {
 		return Recipe{}, errors.New("recipe " + name + ": the file does not match the checksum in the index")
 	}
-	return Parse(data, fileURL)
+	public := base.ResolveReference(ref)
+	public.User = nil
+	r, err := Parse(data, public.String())
+	if err == nil && r.Name != name {
+		err = fmt.Errorf("the index has recipe %s at %s, but the file is recipe %s", name, entry.Path, r.Name)
+	}
+	return r, err
 }

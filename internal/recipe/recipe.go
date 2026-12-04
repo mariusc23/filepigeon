@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -187,7 +188,11 @@ func (r *Recipe) check() error {
 	cats := []core.Category(r.Categories)
 	for _, name := range sortedNames(r.Rules) {
 		rule := r.Rules[name]
-		compiled, err := rule.Compile(name)
+		forPlatforms := rule.Rule
+		if len(forPlatforms.Match.OS) == 0 {
+			forPlatforms.Match.OS = r.Platforms
+		}
+		compiled, err := forPlatforms.Compile(name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", where, err)
 		}
@@ -309,6 +314,10 @@ func Add(data []byte, r Recipe, opts AddOptions) ([]byte, config.Draft, error) {
 	if configured && existing.Rename != "" {
 		folder.Rename = ""
 	}
+	if configured && folder.Dest != "" {
+		keepDest(d.Rules, folder.Dest, existing.Dest)
+		folder.Dest = ""
+	}
 	if resolved.NeedsModel && (!configured || existing.Provider == "") {
 		folder.Provider = opts.Provider
 		if folder.Provider == "" && len(cfg.Providers) == 1 {
@@ -338,6 +347,22 @@ func Add(data []byte, r Recipe, opts AddOptions) ([]byte, config.Draft, error) {
 		return nil, written, fmt.Errorf("the config with recipe %s is not valid: %w", r.Name, err)
 	}
 	return out, written, nil
+}
+
+// keepDest makes the relative moves of rules relative to dest instead of the
+// folder's own dest, because a recipe must not change the dest of a folder
+// that the config has: the folder's other rules use it too.
+func keepDest(rules []config.DraftRule, dest, folderDest string) {
+	if filepath.Clean(config.ExpandPath(dest)) == filepath.Clean(folderDest) {
+		return
+	}
+	for i := range rules {
+		move := rules[i].Rule.Action.Move
+		if move == "" || filepath.IsAbs(config.ExpandPath(move)) {
+			continue
+		}
+		rules[i].Rule.Action.Move = strings.TrimSuffix(dest, "/") + "/" + move
+	}
 }
 
 // Builtin is the source of the recipes in the binary.

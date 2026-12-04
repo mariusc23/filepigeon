@@ -93,6 +93,10 @@ function keyInsert(f: ConfigField, c: Cursor): Pick<Suggestion, "insert" | "back
   return { insert: `${f.key}: ` };
 }
 
+function placeItems(ref: ConfigReference, node: Node): Suggestion[] {
+  return ref.places.map((p) => ({ label: `"{${p.name}}"`, insert: `"{${p.name}}"`, detail: p.dir, doc: node.doc }));
+}
+
 function valueItems(ref: ConfigReference, text: string, node: Node): Suggestion[] {
   const out: Suggestion[] = [];
   const seen = new Set<string>();
@@ -104,8 +108,7 @@ function valueItems(ref: ConfigReference, text: string, node: Node): Suggestion[
   for (const v of node.values ?? []) add(v, node.ref === "rules" ? "built-in rule" : "value");
   if (node.ref) for (const n of refNames(ref, text, node.ref)) add(n, node.ref.replace(/s$/, ""));
   if (node.kind === "bool") for (const v of ["true", "false"]) add(v, "value");
-  if (node.place)
-    for (const p of ref.places) out.push({ label: `"{${p.name}}"`, insert: `"{${p.name}}"`, detail: p.dir, doc: node.doc });
+  if (node.place) out.push(...placeItems(ref, node));
   return out;
 }
 
@@ -134,6 +137,10 @@ export function complete(ref: ConfigReference, text: string, caret: number): Com
     return { from: c.template.from, to: c.to, items: rank(items, c.template.partial), focus: exact };
   }
   if (!node || c.inert) return { from: caret, to: caret, items: [], focus: exact };
+  if (c.brace !== undefined && node.place && node.kind !== "object") {
+    const to = text[c.to] === "}" ? c.to + 1 : c.to;
+    return { from: c.brace, to, items: rank(placeItems(ref, node), `"{${c.partial}`), focus: exact };
+  }
 
   let items: Suggestion[] = [];
   if (c.want === "key" && node.kind === "object") {

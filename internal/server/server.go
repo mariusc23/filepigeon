@@ -22,6 +22,7 @@ import (
 
 	"github.com/mariusc23/filepigeon/internal/config"
 	"github.com/mariusc23/filepigeon/internal/core"
+	"github.com/mariusc23/filepigeon/internal/daemon"
 	"github.com/mariusc23/filepigeon/internal/state"
 )
 
@@ -128,7 +129,8 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		c, err := r.Cookie(cookieName)
-		if err != nil || !s.validSession(c.Value) {
+		events := r.Method == http.MethodGet && r.URL.Path == "/api/events"
+		if err != nil || !s.validSession(c.Value) || !events && !s.validKey(r.Header.Get(keyHeader)) {
 			writeError(w, http.StatusUnauthorized, errors.New("open the UI with `filepigeon open`"))
 			return
 		}
@@ -189,6 +191,23 @@ func (s *Server) validToken(t string) bool {
 	return subtle.ConstantTimeCompare([]byte(t), []byte(s.Token)) == 1
 }
 
+// keyHeader carries the request key. The browser sends the session cookie to
+// every server on this host, whatever the port, so a cookie alone is not
+// enough. The page keeps the key in its own storage, which other ports cannot
+// read. EventSource cannot send a header, so the event stream needs only the
+// cookie; it changes nothing.
+const keyHeader = "X-Filepigeon-Key"
+
+func (s *Server) requestKey() string {
+	mac := hmac.New(sha256.New, []byte(s.Token))
+	mac.Write([]byte("filepigeon web request"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) validKey(v string) bool {
+	return subtle.ConstantTimeCompare([]byte(v), []byte(s.requestKey())) == 1
+}
+
 // sessionValue is the cookie value. It is not the token: other servers on
 // localhost get the cookie too, and the token as a bearer token has no web
 // access limit. The value comes from the token, so a session stays valid
@@ -215,7 +234,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, map[string]string{"key": s.requestKey()})
 }
 
 type folderStatus struct {
@@ -571,8 +590,11 @@ func nonNil[T any](v []T) []T {
 }
 
 func statusFor(err error) int {
-	if errors.Is(err, state.ErrNoItem) {
+	switch {
+	case errors.Is(err, state.ErrNoItem):
 		return http.StatusNotFound
+	case errors.Is(err, daemon.ErrNotRunning):
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError
 }

@@ -95,10 +95,23 @@ func Merge(data []byte, d Draft, opts MergeOptions) ([]byte, Draft, error) {
 		if i < 0 {
 			out, err = appendFolder(out, f)
 		} else {
+			at := cfg.Folders[i].Index
 			if f.AddRules {
-				f.Rules = addRules(cfg.Folders[i].Rules, f.Rules)
+				have := cfg.Folders[i].Rules
+				want := addRules(have, f.Rules)
+				f.Rules = nil
+				if !slices.Equal(want, have) {
+					var inserted bool
+					out, inserted, err = insertRules(out, at, have, want)
+					if err != nil {
+						return nil, d, fmt.Errorf("folder %s: %w", f.Path, err)
+					}
+					if !inserted {
+						f.Rules = want
+					}
+				}
 			}
-			out, err = changeFolder(out, i, f)
+			out, err = changeFolder(out, at, f)
 		}
 		if err != nil {
 			return nil, d, fmt.Errorf("folder %s: %w", f.Path, err)
@@ -199,6 +212,10 @@ func settleRules(cfg *Config, d Draft, opts MergeOptions) (Draft, map[string]boo
 		case ok && opts.Replace:
 			replaced[r.Name] = true
 		case ok || builtin:
+			if twin := copyOf(cfg, r); twin != "" {
+				renamed[r.Name] = twin
+				continue
+			}
 			name := freeRuleName(cfg, seen, r.Name)
 			renamed[r.Name] = name
 			seen[name] = true
@@ -365,6 +382,67 @@ func changeFolder(data []byte, i int, f DraftFolder) ([]byte, error) {
 		return appendIn(out, []any{"folders", i}, entry)
 	}
 	return replaceIn(out, []any{"folders", i}, "rules", entry)
+}
+
+// copyOf returns the name of a rule in cfg that is equal to r and has a name
+// that freeRuleName could have given it, such as invoices-2. Thus a draft that
+// was merged before, with a new name, is not added again.
+func copyOf(cfg *Config, r DraftRule) string {
+	var names []string
+	for name, rule := range cfg.Rules {
+		if strings.HasPrefix(name, r.Name+"-") && reflect.DeepEqual(rule, r.Rule) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
+// insertRules writes the rules of want that are not in have into the block
+// list of the folder's rules, so that the other items and their comments stay
+// as they are. want is have with new names at one position, as addRules
+// makes it. It returns false when the folder has no block list.
+func insertRules(data []byte, folder int, have, want []string) ([]byte, bool, error) {
+	root, err := parseRoot(data)
+	if err != nil {
+		return nil, false, err
+	}
+	path := []any{"folders", folder, "rules"}
+	seq, err := walk(root, path)
+	if err != nil || seq.Kind != yaml.SequenceNode || seq.Style&yaml.FlowStyle != 0 || len(seq.Content) != len(have) {
+		return data, false, nil
+	}
+	at := 0
+	for at < len(have) && want[at] == have[at] {
+		at++
+	}
+	fresh := want[at : at+len(want)-len(have)]
+	var item []string
+	for _, name := range fresh {
+		item = append(item, "- "+name)
+	}
+	if at == len(have) {
+		out, err := appendItem(data, path, item)
+		return out, err == nil, err
+	}
+	ls := lines(data)
+	next := seq.Content[at]
+	if next.Line < 1 || next.Line > len(ls) {
+		return data, false, nil
+	}
+	dash := strings.LastIndex(ls[next.Line-1][:next.Column-1], "-")
+	if dash < 0 {
+		return data, false, nil
+	}
+	before := next.Line - 1
+	for before > 0 && strings.HasPrefix(strings.TrimLeft(ls[before-1], " "), "#") {
+		before--
+	}
+	text := strings.Join(indentEach(item, dash), "\n") + "\n"
+	return insertLines(data, before, text), true, nil
 }
 
 // RuleLines writes a rule as the lines of a config entry, with why in a
@@ -569,9 +647,13 @@ func replaceIn(data []byte, path []any, key string, entry []string) ([]byte, err
 
 // entrySpan returns the first and last line, counted from 1, of the entry
 // that starts at line start. The entry holds the lines below it that are
-// indented more than indent. Comments and blank lines after its last such
-// line belong to the next entry.
+// indented more than indent. When the entry is a key, it also holds the
+// sequence items at indent below it: YAML lets a key's list start at the
+// key's own column. Comments and blank lines after its last line belong to
+// the next entry.
 func entrySpan(ls []string, start, indent int) (int, int) {
+	head := strings.TrimRight(ls[start-1], "\r\n")
+	key := len(head)-len(strings.TrimLeft(head, " ")) != indent || !isItem(head[indent:])
 	end := start
 	for j := start + 1; j <= len(ls); j++ {
 		line := strings.TrimRight(ls[j-1], "\r\n")
@@ -579,13 +661,16 @@ func entrySpan(ls []string, start, indent int) (int, int) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if len(line)-len(trimmed) <= indent {
+		in := len(line) - len(trimmed)
+		if in < indent || in == indent && !(key && isItem(trimmed)) {
 			break
 		}
 		end = j
 	}
 	return start, end
 }
+
+func isItem(s string) bool { return s == "-" || strings.HasPrefix(s, "- ") }
 
 // lineComment returns the index of the comment in line, or -1. It skips
 // quoted text after from.

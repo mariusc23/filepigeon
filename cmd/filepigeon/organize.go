@@ -164,14 +164,14 @@ func (a *app) organize(ctx context.Context, cfg *config.Config, paths []string, 
 	}
 	for i, t := range targets {
 		group := groups[dirs[i]]
-		auto := o.forceAuto || (t.configured && t.folder.Mode == config.ModeAuto)
+		auto := t.configured && (o.forceAuto || t.folder.Mode == config.ModeAuto)
 		r := settle(ctx, t, group, auto, store, o)
 		if o.onRun != nil {
 			o.onRun(r)
 		}
-		res.Organized += r.Files
+		res.Organized += r.Files - r.Split
 		res.Review += r.Waiting
-		res.Unchanged += max(0, len(group)-r.Files-r.Waiting)
+		res.Unchanged += max(0, len(group)-(r.Files-r.Split)-r.Waiting-r.Failed)
 		if r.Applied > 0 {
 			res.PlanIDs = append(res.PlanIDs, r.PlanID)
 		}

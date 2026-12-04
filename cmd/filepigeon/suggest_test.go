@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ type fakeModel struct {
 	mu      sync.Mutex
 	answers []string
 	calls   int
+	prompts []string
 }
 
 func newFakeModel(t *testing.T, answers ...string) *fakeModel {
@@ -29,6 +31,8 @@ func newFakeModel(t *testing.T, answers ...string) *fakeModel {
 	m.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		body, _ := io.ReadAll(r.Body)
+		m.prompts = append(m.prompts, string(body))
 		content := ""
 		if m.calls < len(m.answers) {
 			content = m.answers[m.calls]
@@ -170,5 +174,27 @@ func TestSuggestAPINeedsFullWebAccess(t *testing.T) {
 	code, body := r.do(t, "POST", "/api/suggest", map[string]any{"folder": r.in}, r.browser(t))
 	if code != http.StatusForbidden {
 		t.Fatalf("suggest from a review session: %d %s", code, body)
+	}
+}
+
+func TestSuggestKeepsMetadataOnlyForAFolderInside(t *testing.T) {
+	dir, folder, cfgPath, m := suggestRig(t)
+	inside := filepath.Join(folder, "Taxes")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inside, "letter.txt"), []byte("account number 12345"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := m.provider() + "folders:\n  - path: " + folder + "\n    metadata_only: true\n    rules: [extensions]\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.answers = []string{draftFor(inside)}
+	if _, errOut, err := runSuggest(t, dir, cfgPath, inside); err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	if len(m.prompts) == 0 || strings.Contains(m.prompts[0], "12345") || !strings.Contains(m.prompts[0], "letter.txt") {
+		t.Fatalf("the prompt has the content of a metadata_only folder, or no names:\n%s", m.prompts)
 	}
 }

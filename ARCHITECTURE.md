@@ -115,7 +115,8 @@ The CLI and the daemon share the SQLite state:
   row goes away when its file goes away or no longer gets an action. A
   rejected file stays out until its size or mtime changes.
 - **Planning errors.** An error about one file, such as a bad model answer,
-  skips that file and goes into the plan's `problems` and the folder's last
+  a 400, 413 or 422, or no answer in time from a server that took the
+  request, skips that file and goes into the plan's `problems` and the folder's last
   error. The other files still get planned. An error that every file would
   get (the model server is down, or answers 401, 404, 429 or 5xx) stops the
   plan. `review approve` applies the chosen rows as one plan, so `undo`
@@ -124,8 +125,9 @@ The CLI and the daemon share the SQLite state:
   plan only the given files. A file gets the rules and mode of the configured
   folder whose path or destination holds it, the closest one first. A file
   outside every configured folder gets the built-in rules of an unconfigured
-  folder and goes to review. In the daemon the request runs on the worker
-  (`daemon.Do`), between folder runs. It ignores pause, because the user asked
+  folder and goes to review, also when `watch --apply` runs. In the daemon
+  the request runs on the worker (`daemon.Do`), between folder runs; during a
+  config reload it waits up to 10 seconds for the new daemon. It ignores pause, because the user asked
   for it, and it reopens files that the user rejected before. Without a
   daemon, the CLI takes the daemon lock and does the work itself.
 - **Pause.** `pause` and `resume` write a flag in the `folders` table. The
@@ -150,17 +152,25 @@ The CLI and the daemon share the SQLite state:
   trades it for an `HttpOnly`, `SameSite=Strict` cookie, then removes it
   from the address bar. Scripts can send it as a bearer token instead. The
   cookie value is an HMAC of the token, not the token, and the API does not
-  accept it as a bearer token. Thus a cookie that leaks to another local
-  server does not give full access.
+  accept it as a bearer token.
+- **Request key.** The browser sends the cookie to every server on the host,
+  whatever the port, and a server that gets it can send any `Origin`. So the
+  session answer also has a key, a second HMAC of the token, which the page
+  keeps in `localStorage`. Other ports cannot read that storage. Each API
+  request needs the cookie and the key in `X-Filepigeon-Key`. Only
+  `GET /api/events` needs just the cookie, because `EventSource` cannot send
+  a header, and the stream changes nothing. Thus a cookie that leaks to
+  another local server gives no access to the API.
 - **Other local pages.** `SameSite` does not separate ports, so a page on
   another local port could send the cookie. The API refuses a cookie request
   that is not a GET unless `Origin` is the API's own origin.
 - **Web access.** `web.access` (or `serve --web-access`, which wins) limits
   what the cookie session may change: `full`, `review` or `read`. `review`
   allows only approve, reject, undo of one plan, run, pause and resume.
-  `read` allows only GET and `/api/preview`. Below `full`, a preview uses the
-  saved config and ignores the YAML in the request, because a config can
-  name any folder and send its files to any model server. The bearer token
+  `read` allows only GET and `/api/preview`, and a `read` preview cannot ask
+  the model, which can cost money. Below `full`, a preview uses the saved
+  config and ignores the YAML in the request, because a config can name any
+  folder and send its files to any model server. The bearer token
   is not limited, so the CLI keeps working. The limit is in the API, so a
   browser cannot get around it by calling the API directly, and it cannot
   raise its own level, because `review` and `read` block config writes.
@@ -228,12 +238,18 @@ never move a file.
    (`core.Scan`), and the folders directly in it. It counts files by
    extension, year and download site, takes up to 40 names (the newest of
    each extension in turn), and up to 6 excerpts of 300 characters through
-   `internal/extract`. With `--metadata-only`, or a configured folder with
-   `metadata_only`, the survey has no excerpts.
+   `internal/extract`. It tries at most 12 files for excerpts, because a
+   folder of scanned PDFs gives no text and each try can run `pdftotext`.
+   With `--metadata-only`, or when the folder or a configured folder that
+   holds it has `metadata_only`, the survey has no excerpts. The folder is
+   compared on the disk, so a name in other case still matches on macOS.
 2. **Prompt.** The model gets the current config text, the categories in
    effect, the provider names, the survey and the user's request. Names,
    excerpts and the config are inside tags that the system prompt marks as
-   data. The answer is JSON with a strict schema that maps onto the config
+   data. `<` and `>` in names and excerpts become `‹` and `›`, so a file
+   cannot close its tag. Because file text can still try to steer the
+   model, a draft for a folder may change only that folder, and it replaces
+   no rule: a rule with a taken name gets a free name. The answer is JSON with a strict schema that maps onto the config
    types: categories, rules (match and action) and folder entries.
 3. **Check.** Each rule must compile. `config.Merge` writes the draft into the
    config text with byte edits at the positions that the YAML parser
@@ -285,7 +301,9 @@ One config works on each computer of the user:
   (`internal/config/places*.go`). macOS uses the folders in the home folder,
   `Movies` for videos, the `com.apple.screencapture` location for
   screenshots, and `/Volumes`. Linux reads `user-dirs.dirs`, so localized
-  folders work, and uses `/run/media/$USER` or `/media/$USER`. Windows asks
+  folders work, and uses `/run/media/$USER` or `/media/$USER`, whichever
+  exists. That folder can appear at the first mount, so `{volumes}` is not
+  cached. Windows asks
   for the Known Folders and has no `{volumes}`. `config.ExpandPath` replaces
   `~` and a leading place; every path from the config and the command line
   goes through it.
@@ -295,8 +313,11 @@ One config works on each computer of the user:
 - **Fields and places.** In a `move` template, only a leading name that is a
   place is a place: `{category}/Archive` stays a template field.
 - **os.** `os: [darwin, linux, windows]` (or `macos`) on a rule makes it match
-  only there. On a folder, `Parse` leaves the folder out on other systems,
-  so a config can list `/Volumes/CARD` for the Mac only.
+  only there, and its `move` may use a place that this system does not have,
+  such as `{volumes}` on Windows. On a folder, `Parse` leaves the folder out
+  on other systems, so a config can list `/Volumes/CARD` for the Mac only.
+  `Folder.Index` keeps the position in the file, which edits of the text
+  use, because the list without those folders has other positions.
 - **Installers.** `type: installer` matches by MIME type and by extension,
   because a disk image has its mark at the end and an AppImage is a plain
   ELF program. The built-in `extensions` rule uses the same list.
@@ -318,8 +339,12 @@ fixture files and what must happen to each.
 - **Folder rules.** The draft folder has `AddRules`: the recipe's rules join
   the folder's list before the first built-in rule (`extensions` matches by
   type alone, and the first match decides). A rule with the name of a
-  different rule gets a free name; an equal rule is dropped, so adding a
-  recipe twice changes nothing. A new folder starts in review mode.
+  different rule gets a free name; an equal rule is dropped, also when it has
+  a free name from an earlier add, so adding a recipe twice changes nothing.
+  The new names go into a block list as new items, so the list keeps its
+  comments. A new folder starts in review mode. A folder that the config has
+  keeps its `dest`, because its other rules use it; the recipe's relative
+  moves then start with the recipe's `dest`.
 - **Model.** A recipe needs the model when a rule matches on a category or a
   template uses a model field. Then the folder gets `--provider`, or the only
   provider of the config, or `Add` fails with the choices.
@@ -333,7 +358,11 @@ fixture files and what must happen to each.
 - **Repository.** `filepigeon recipe index <dir>` writes `index.json`: name,
   description, version, platforms, path and SHA-256 of each recipe. `--from
   <index URL>` downloads the index, then the file (1 MB at most), and
-  rejects a file whose checksum differs. `--from <dir>` reads a folder.
+  rejects a file whose checksum differs. The index must come over HTTPS
+  (plain HTTP only on loopback), redirects must stay on the same host and
+  scheme, the path in the index must stay inside the index's folder, and
+  the file must be the recipe that the index names. `--from <dir>` reads a
+  folder.
 - **Web UI.** `GET /api/recipes` lists the built-in recipes with the folder on
   this computer. `POST /api/recipes/add` returns the editor's text with the
   recipe in it and saves nothing; it needs full web access, as config writes
@@ -400,8 +429,11 @@ Apple silicon and macOS 26.4 or later.
 
 - **Structured output.** The helper converts the request's JSON schema into
   a `DynamicGenerationSchema`, so guided generation makes the answer match
-  it. It supports objects, strings with `enum` or `pattern`, numbers,
-  integers, booleans, arrays, `anyOf`, `null` types and local `$ref`. JSON
+  it. It supports objects, strings with `enum`, numbers, integers, booleans,
+  arrays, `anyOf` and `oneOf` (a `null` branch makes the value nullable),
+  `null` types and local `$ref` to any of these. A string `pattern` is
+  converted, but Foundation Models refuses it with "An unsupported generation
+  guide was used", so `llm.Model` does not send one. JSON
   objects lose the order of their keys, so the properties are generated in
   the order of `required`. `temperature: 0` uses greedy sampling.
 - **Context window.** Before it asks the model, the helper counts tokens with
@@ -420,6 +452,13 @@ Apple silicon and macOS 26.4 or later.
   | `rateLimited`, `concurrentRequests` | 429 with `Retry-After` | the plan stops; the next change or rescan runs the folder again |
   | `guardrailViolation`, `refusal`, unsupported language, context too large | 400 or 413 | a problem for that file; the plan goes on |
   | `timeout` | 504 | the plan stops |
+
+  The HTTP layer adds its own: 400 for a malformed request, 403 for a request
+  with an `Origin` header or a `Host` that is not the helper's loopback
+  address (a web page cannot start inference), 408 when the request does not
+  arrive in 30 seconds, 415 for a POST that is not JSON, and 429 above 16
+  open connections. When the client closes the connection, the model run
+  stops.
 
   `/v1/models` also answers 503 while the model is not available, so
   `config init` does not offer it and `config check` reports the status.

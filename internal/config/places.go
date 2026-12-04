@@ -34,7 +34,11 @@ func Place(name string) (string, bool) {
 	} else if isPlace(name) {
 		dir = placeDir(name, home)
 	}
-	placeCache.Store(name, dir)
+	// The folder for volumes can appear after the first mount, so look again
+	// each time.
+	if name != "volumes" {
+		placeCache.Store(name, dir)
+	}
 	return dir, dir != ""
 }
 

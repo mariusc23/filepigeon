@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -161,20 +162,31 @@ func (r *serveRuntime) Suggest(ctx context.Context, req server.SuggestRequest) (
 
 // Organize runs on the daemon's worker, so that it never plans or changes
 // files at the same time as a folder run.
+// A config reload replaces the daemon, and the new one takes a moment to start
+// its worker, so Organize waits for it.
 func (r *serveRuntime) Organize(ctx context.Context, paths []string) (server.OrganizeResult, error) {
-	r.mu.Lock()
-	cfg, d := r.cfg, r.d
-	r.mu.Unlock()
-	var (
-		res server.OrganizeResult
-		err error
-	)
-	if derr := d.Do(ctx, func(ctx context.Context) {
-		res, err = r.app.organize(ctx, cfg, paths, r.ff, r.store, r.opts)
-	}); derr != nil {
-		return res, derr
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		r.mu.Lock()
+		cfg, d := r.cfg, r.d
+		r.mu.Unlock()
+		var (
+			res server.OrganizeResult
+			err error
+		)
+		derr := d.Do(ctx, func(jobCtx context.Context) {
+			res, err = r.app.organize(jobCtx, cfg, paths, r.ff, r.store, r.opts)
+		})
+		if !errors.Is(derr, daemon.ErrNotRunning) {
+			return res, cmp.Or(derr, err)
+		}
+		select {
+		case <-ctx.Done():
+			return res, derr
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	return res, err
 }
 
 func (r *serveRuntime) Stop() {
