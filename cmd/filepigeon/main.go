@@ -52,7 +52,7 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage: true,
 	}
 	root.PersistentFlags().StringVar(&a.configPath, "config", "", "config file (default "+config.DefaultPath()+")")
-	root.PersistentFlags().BoolVar(&a.noDaemon, "no-daemon", false, "do not send changes to a running `filepigeon serve` or `watch`")
+	root.PersistentFlags().BoolVar(&a.noDaemon, "no-daemon", false, "do not send changes to a running filepigeon serve or watch")
 	root.PersistentFlags().StringVar(&a.statePath, "state", defaultStatePath(), "state database (journal and LLM cache)")
 	root.AddCommand(
 		newPlanCmd(a),

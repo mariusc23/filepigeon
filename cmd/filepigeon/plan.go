@@ -96,7 +96,7 @@ func newPlanCmd(a *app) *cobra.Command {
 		},
 	}
 	ff.register(cmd)
-	cmd.Flags().StringVarP(&out, "output", "o", "", "write the plan as JSON to this file, for `apply`")
+	cmd.Flags().StringVarP(&out, "output", "o", "", "write the plan as JSON to this file, for filepigeon apply")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the plans as JSON")
 	cmd.Flags().BoolVar(&applyIt, "apply", false, "apply the actions that do not need review")
 	return cmd
