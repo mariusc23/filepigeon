@@ -61,6 +61,7 @@ func newRootCmd() *cobra.Command {
 		newWatchCmd(a),
 		newRunCmd(a),
 		newOrganizeCmd(a),
+		newSuggestCmd(a),
 		newExplainCmd(a),
 		newConfigCmd(a),
 		newReviewCmd(a),
@@ -240,22 +241,23 @@ func (a *app) planner(cfg *config.Config, f config.Folder, ff *folderFlags, stor
 		return p, nil
 	}
 	model := &llm.Model{
-		Client: &llm.Client{
-			BaseURL: provider.URL,
-			Model:   provider.Model,
-			HTTP:    &http.Client{Timeout: 2 * time.Minute},
-		},
+		Client:     llmClient(provider, 2*time.Minute),
 		Categories: cfg.CategoryList(),
 		TextLimit:  4000,
-	}
-	if provider.APIKeyEnv != "" {
-		model.Client.APIKey = os.Getenv(provider.APIKeyEnv)
 	}
 	if !f.MetadataOnly {
 		model.Extract = extract.Default()
 	}
 	p.Model = &llm.Cached{Model: model, Cache: store}
 	return p, nil
+}
+
+func llmClient(p config.Provider, timeout time.Duration) *llm.Client {
+	c := &llm.Client{BaseURL: p.URL, Model: p.Model, HTTP: &http.Client{Timeout: timeout}}
+	if p.APIKeyEnv != "" {
+		c.APIKey = os.Getenv(p.APIKeyEnv)
+	}
+	return c
 }
 
 type unsupportedTrash struct{ err error }

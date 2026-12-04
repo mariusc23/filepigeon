@@ -21,11 +21,12 @@ three share one Go core and one binary.
 ## Layout
 
 ```
-cmd/filepigeon/     the binary: plan, apply, undo, watch, serve, review, pause, status, app
+cmd/filepigeon/     the binary: plan, apply, undo, watch, serve, review, pause, status, suggest, app
 internal/core/      file signals, rules, templates, planner, apply/undo, safe moves
 internal/config/    YAML config, rule compiler, built-in rules
 internal/extract/   text extraction per file type (plain text, PDF, OOXML)
 internal/llm/       model over an OpenAI-compatible API, answer cache
+internal/suggest/   folder survey and model-written config drafts
 internal/state/     SQLite: journal, LLM cache, review queue, folder state
 internal/trash/     macOS /usr/bin/trash (keeps Put Back), freedesktop trash
 internal/daemon/    folder watcher, run queue and schedules
@@ -184,6 +185,10 @@ The CLI and the daemon share the SQLite state:
   one folder with it, and returns the plan without applying it. Without the
   model, rules that need a category do not match; with it, answers come
   from the LLM cache when they can.
+- **Config drafts.** `/api/suggest` and `filepigeon suggest` are described
+  in [Config drafts](#config-drafts). The endpoint needs full web access,
+  because it reads folders, sends them to a model, and takes the config
+  text from the request.
 - **Trust.** The token gives full control of the user's files: `/api/apply`
   runs any plan, and the config chooses which folders run. The token has the
   same trust as the user's shell.
@@ -194,6 +199,61 @@ The CLI and the daemon share the SQLite state:
   unreliable prompts.
 - **Linux:** the same binary runs as a systemd user service. The desktop app
   connects to it.
+
+### Config drafts
+
+`filepigeon suggest <folder>`, `suggest --prompt "…"` and `POST /api/suggest`
+ask the model for a change to the config. They never save the config and
+never move a file.
+
+1. **Survey.** `suggest.SurveyFolder` reads the files directly in the folder
+   (`core.Scan`), and the folders directly in it. It counts files by
+   extension, year and download site, takes up to 40 names (the newest of
+   each extension in turn), and up to 6 excerpts of 300 characters through
+   `internal/extract`. With `--metadata-only`, or a configured folder with
+   `metadata_only`, the survey has no excerpts.
+2. **Prompt.** The model gets the current config text, the categories in
+   effect, the provider names, the survey and the user's request. Names,
+   excerpts and the config are inside tags that the system prompt marks as
+   data. The answer is JSON with a strict schema that maps onto the config
+   types: categories, rules (match and action) and folder entries.
+3. **Check.** Each rule must compile. `config.Merge` writes the draft into the
+   config text with byte edits at the positions that the YAML parser
+   reports, as the structured edits do, so comments and blank lines stay.
+   New rules, folders and categories go after the last entry of their
+   section; a new folder is in review mode. Then the real parser and
+   `Validate` check the whole config. Only problems that the config did not
+   have before count, so a folder that is missing on this computer does not
+   reject every draft.
+4. **Retry.** An answer that is not JSON, does not match the schema, or
+   fails the check goes back to the model once, with the error. A second
+   failure returns `suggest.ErrInvalid` with the error (HTTP 422). A model
+   that is down stops at once (HTTP 502).
+5. **Preview.** Each folder in the draft is planned with the merged config
+   and without the model, as `/api/preview` does. Rules on a category match
+   nothing in this preview.
+
+- **Names.** With only a folder, a draft rule that has the name of a
+  different rule gets a free name (`invoices-2`), and the folder entry
+  follows it. With `--prompt`, the draft replaces the rule, because the user
+  asked for a change. A draft rule that equals the rule in the config is
+  dropped. A rule cannot take the name of a built-in rule.
+- **Categories.** Without a `categories` key, the default categories apply.
+  A draft that adds a category writes the defaults too, with the
+  descriptions of the starter config, so that they stay in effect.
+- **Provider.** The answer comes from `--provider`, `--model`, the folder's
+  provider, the first provider that a folder uses, or the first by name. A
+  new folder that has a category rule or a rename template gets that
+  provider.
+- **Output.** The CLI writes the draft alone to stdout (`--full` writes the
+  whole config, `--json` everything) and the summary and preview to stderr.
+  The web UI (the Folders page, and each folder's page) sends the editor's
+  text, so a draft starts from unsaved changes. "Put in the config editor"
+  replaces the editor's text with the merged config, if that text did not
+  change in the meantime; the user saves it as usual.
+- **Model.** The draft goes through the `suggest.Chat` interface, so any
+  provider that answers JSON with a schema can write it. The CLI and the
+  daemon use the OpenAI-compatible client, with a 5-minute timeout.
 
 ### Desktop app
 

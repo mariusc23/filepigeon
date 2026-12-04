@@ -47,6 +47,8 @@ type Server struct {
 	// Organize plans the files with the rules of their folders. It applies
 	// what an auto folder may apply and queues the rest for review.
 	Organize func(ctx context.Context, paths []string) (OrganizeResult, error)
+	// Suggest asks the model for a config draft. It saves nothing.
+	Suggest func(ctx context.Context, req SuggestRequest) (SuggestResult, error)
 
 	WebAccessOverride string
 
@@ -80,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/config/providers", s.addProvider)
 	api.HandleFunc("POST /api/preview", s.preview)
 	api.HandleFunc("POST /api/organize", s.organize)
+	api.HandleFunc("POST /api/suggest", s.suggest)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {

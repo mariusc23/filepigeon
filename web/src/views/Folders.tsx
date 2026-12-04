@@ -5,6 +5,7 @@ import { useFetch } from "../fetch";
 import { addedTags, ago, base, dir, fileActions, plural, rel, when, where } from "../format";
 import { Icon } from "../icons";
 import s from "./folders.module.css";
+import { SuggestPanel } from "./Suggest";
 
 const modes: [Mode, string][] = [
   ["review", "Asks first"],
@@ -61,9 +62,10 @@ export function Folders({ arg }: { arg: string }) {
       <>
         <PageHeader title="Folders" />
         <Empty title="No folders yet">
-          Add one under <code>folders:</code> in the <a href="#config">config</a>. filepigeon starts on it when you
-          save.
+          Add one under <code>folders:</code> in the <a href="#config">config</a>, or let the model draft one below.
+          filepigeon starts on it when you save.
         </Empty>
+        <SuggestPanel />
       </>
     );
   }
@@ -80,6 +82,7 @@ export function Folders({ arg }: { arg: string }) {
           <FolderRow key={f.path} folder={f} />
         ))}
       </ul>
+      <SuggestPanel />
     </>
   );
 }
@@ -363,6 +366,7 @@ function FolderPage({ folder: f }: { folder: FolderStatus }) {
           </section>
         </aside>
       </div>
+      <SuggestPanel key={f.path} folder={f.path} />
     </>
   );
 }

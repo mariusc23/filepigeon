@@ -140,22 +140,23 @@ func (r *serveRuntime) Preview(ctx context.Context, data []byte, folder string, 
 	if err := cfg.Validate(); err != nil {
 		return core.Plan{}, err
 	}
-	f, ok := cfg.Folder(folder)
-	if !ok {
-		return core.Plan{}, fmt.Errorf("%s is not in this config", folder)
+	return r.app.previewFolder(ctx, cfg, folder, useModel, r.store)
+}
+
+// Suggest asks the model outside the daemon's worker: it changes no file,
+// and a slow model must not hold up the folder runs.
+func (r *serveRuntime) Suggest(ctx context.Context, req server.SuggestRequest) (server.SuggestResult, error) {
+	in := suggestInput{folder: req.Folder, prompt: req.Prompt, provider: req.Provider, metadataOnly: req.MetadataOnly}
+	if req.YAML != nil {
+		in.yaml = []byte(*req.YAML)
+	} else {
+		data, err := os.ReadFile(r.app.configFile())
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return server.SuggestResult{}, err
+		}
+		in.yaml = data
 	}
-	if !useModel {
-		f.Provider = ""
-	}
-	p, err := r.app.planner(cfg, f, nil, r.store)
-	if err != nil {
-		return core.Plan{}, err
-	}
-	files, _, err := core.Scan(f.Path, f.ScanOptions(0))
-	if err != nil {
-		return core.Plan{}, err
-	}
-	return p.Build(ctx, files)
+	return r.app.suggest(ctx, in, r.store)
 }
 
 // Organize runs on the daemon's worker, so that it never plans or changes
@@ -273,6 +274,7 @@ func (a *app) runDaemon(ctx context.Context, addr string, dirs []string, ff *fol
 		Trigger:  rt.Trigger,
 		Preview:  rt.Preview,
 		Organize: rt.Organize,
+		Suggest:  rt.Suggest,
 
 		WebAccessOverride: o.webAccess,
 		Detect: func(ctx context.Context) []config.Server {
