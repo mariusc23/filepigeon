@@ -216,3 +216,50 @@ func TestChatJSONKeepsATimeoutOnOneFilePerFile(t *testing.T) {
 		t.Fatalf("a slow answer stopped the folder: %v", err)
 	}
 }
+
+type fakeImages struct{ asked int }
+
+func (im *fakeImages) SupportsImage(path string) bool { return strings.HasSuffix(path, ".pdf") }
+func (im *fakeImages) Image(string) ([]byte, error) {
+	im.asked++
+	return []byte("jpeg"), nil
+}
+
+func TestAskAttachesAnImageOnlyWhenTheFileHasLittleText(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"", true},
+		{"VISA", true},
+		{strings.Repeat("statement ", 30), false},
+	} {
+		srv := newFakeServer(t, `{"category":"Finance"}`)
+		m := newModel(srv.URL)
+		m.Extract = &fakeExtractor{text: c.text, supported: true}
+		m.TextLimit = 1000
+		images := &fakeImages{}
+		m.Images = images
+		if _, err := m.Ask(context.Background(), core.File{Path: "/x/scan.pdf"}, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		body := srv.lastBody.Load().(string)
+		sent := strings.Contains(body, `"url":"data:image/jpeg;base64,anBlZw=="`) && strings.Contains(body, "attached image shows the first page")
+		if sent != c.want || (images.asked == 1) != c.want {
+			t.Errorf("text %q: image sent %v, asked %d", c.text, sent, images.asked)
+		}
+	}
+}
+
+func TestChatJSONReadsTheAnswerFromReasoningWhenContentIsEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]string{"content": "", "reasoning_content": `{"category":"Finance"}`}}},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	ans, err := newModel(srv.URL).Ask(context.Background(), core.File{Path: "/x/a.pdf"}, true, nil)
+	if err != nil || ans.Category != "Finance" {
+		t.Fatalf("answer %+v, %v", ans, err)
+	}
+}

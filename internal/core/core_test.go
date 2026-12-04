@@ -96,6 +96,37 @@ func TestScanSkipsFilesStillBeingWritten(t *testing.T) {
 	}
 }
 
+func TestOptionalFieldWithoutValueDropsItsFolderOrWords(t *testing.T) {
+	dir := MustTemplate("/docs/Medical/{person?}/{date:yyyy?}")
+	cases := []struct {
+		v    Values
+		want string
+	}{
+		{Values{"person": "Ana", "date": "2025-03-02"}, "/docs/Medical/Ana/2025"},
+		{Values{"date": "2025-03-02"}, "/docs/Medical/2025"},
+		{Values{"person": "Ana", "date": "soon"}, "/docs/Medical/Ana"},
+		{Values{}, "/docs/Medical"},
+	}
+	for _, c := range cases {
+		if got, ok := dir.Render(c.v); !ok || got != c.want {
+			t.Errorf("%v: got %q, %v, want %q", c.v, got, ok, c.want)
+		}
+	}
+	name := MustTemplate("{date?} {vendor} - {doc_type?}")
+	if got, ok := name.Render(Values{"vendor": "Xcel"}); !ok || got != "Xcel" {
+		t.Errorf("got %q, %v", got, ok)
+	}
+	if _, ok := name.Render(Values{"date": "2025-03-02"}); ok {
+		t.Error("render succeeded without a required field")
+	}
+	if got, ok := MustTemplate("{title?}").Render(Values{}); ok {
+		t.Errorf("got %q from a template with no value", got)
+	}
+	if !slices.Equal(dir.Fields(), []string{"person", "date"}) {
+		t.Errorf("fields %v", dir.Fields())
+	}
+}
+
 func TestTemplateRendersFieldsDatesAndCleansValues(t *testing.T) {
 	tpl := MustTemplate("{date:yyyy-mm} {vendor} {doc_type}")
 	got, ok := tpl.Render(Values{"date": "2026-11-14", "vendor": "AT&T / Mobility:", "doc_type": "Bill"})
@@ -675,6 +706,21 @@ func TestCategoryRuleFallsThroughWhenTheCategoryDiffers(t *testing.T) {
 		if d.Trash || d.Dir != c.want || len(model.calls) != 1 {
 			t.Errorf("%s: decision %+v, calls %v", c.name, d, model.calls)
 		}
+	}
+}
+
+func TestKeepRuleLeavesTheFileAndStopsLaterRulesAndTheFolderRename(t *testing.T) {
+	model := &fakeModel{answer: Answer{Category: "Other", Fields: map[string]string{"date": "2026-01-02"}}}
+	p := Planner{Dest: "/dest", Model: model, Rename: MustTemplate("{date} {name}"), Rules: []Rule{
+		extRule("other", ".pdf", Rule{ModelCategories: []string{"Other"}, Keep: true}),
+		extRule("pdfs", ".pdf", Rule{Category: "Documents"}),
+	}}
+	d, err := p.Decide(context.Background(), File{Path: "/in/a.pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Rule != "other" || d.Dir != "" || d.Name != "" || d.Trash || d.Answer == nil || len(model.calls) != 1 {
+		t.Fatalf("decision %+v, calls %v", d, model.calls)
 	}
 }
 

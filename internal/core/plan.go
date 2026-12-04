@@ -120,6 +120,7 @@ type Rule struct {
 	Match           func(File) bool
 	ModelCategories []string
 	Trash           bool
+	Keep            bool
 	Dir             Template
 	Category        string
 	Rename          Template
@@ -201,6 +202,13 @@ func (p Planner) Decide(ctx context.Context, f File) (Decision, error) {
 	}
 	if f.Bundle {
 		rename = Template{}
+	}
+	if rule != nil && rule.Keep {
+		if m.answer != nil {
+			d.Answer = m.answer
+			d.Reason = strings.TrimPrefix(d.Reason+"; "+m.answer.Reason, "; ")
+		}
+		return d, nil
 	}
 	if rule == nil || !rule.Trash {
 		if err := m.ask(ctx, rule == nil, modelFields(dirTpl, rename)); err != nil {

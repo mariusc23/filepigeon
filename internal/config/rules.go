@@ -36,6 +36,7 @@ type Match struct {
 
 type RuleAction struct {
 	Trash    bool
+	Keep     bool
 	Move     string
 	Rename   string
 	Category string
@@ -51,10 +52,14 @@ type actionFields struct {
 
 func (a *RuleAction) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
-		if node.Value != "trash" {
-			return fmt.Errorf("line %d: action %q: use trash, or a mapping with move, rename, category or tag", node.Line, node.Value)
+		switch node.Value {
+		case "trash":
+			a.Trash = true
+		case "keep":
+			a.Keep = true
+		default:
+			return fmt.Errorf("line %d: action %q: use trash, keep, or a mapping with move, rename, category or tag", node.Line, node.Value)
 		}
-		a.Trash = true
 		return nil
 	}
 	var m actionFields
@@ -276,6 +281,7 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 		Name:            name,
 		ModelCategories: m.Category,
 		Trash:           a.Trash,
+		Keep:            a.Keep,
 		Category:        a.Category,
 		Tags:            a.Tag,
 		Match: func(f core.File) bool {
@@ -288,8 +294,10 @@ func (r Rule) Compile(name string) (core.Rule, error) {
 		},
 	}
 	switch {
-	case !a.Trash && a.Move == "" && a.Rename == "" && a.Category == "" && len(a.Tag) == 0:
+	case !a.Trash && !a.Keep && a.Move == "" && a.Rename == "" && a.Category == "" && len(a.Tag) == 0:
 		return fail("action is empty")
+	case a.Keep && (a.Trash || a.Move != "" || a.Rename != "" || a.Category != "" || len(a.Tag) > 0):
+		return fail("keep cannot be combined with another action")
 	case a.Trash && (a.Move != "" || a.Rename != "" || a.Category != "" || len(a.Tag) > 0):
 		return fail("trash cannot be combined with move, rename, category or tag")
 	case a.Move != "" && a.Category != "":

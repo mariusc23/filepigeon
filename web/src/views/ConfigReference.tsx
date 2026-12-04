@@ -172,7 +172,8 @@ export function ReferencePanel({ refDoc, focus, editable }: PanelProps) {
             <p class={s.doc}>
               Templates put values into folder and file names: <code>{"{date} {vendor}"}</code>. Dates take a format
               with {refDoc.date_tokens.join(", ")}: <code>{"{created:yyyy-mm}"}</code>. A file that has no value for a
-              placeholder keeps its name or place.
+              placeholder keeps its name or place. A placeholder with a ? at the end, such as <code>{"{person?}"}</code>,
+              is optional: without a value, the folder or the words that it is in drop out.
             </p>
             <dl class={s.placeholders}>
               {placeholders.map((p) => (

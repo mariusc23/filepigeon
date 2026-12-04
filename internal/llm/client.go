@@ -2,7 +2,9 @@ package llm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,14 +25,31 @@ type Client struct {
 
 type message struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
 }
 
 func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, schema, out any) error {
+	return c.ChatJSONImages(ctx, system, user, nil, schemaName, schema, out)
+}
+
+// ChatJSONImages sends JPEG images after the user text, in the OpenAI
+// content-part format that vision models accept.
+func (c *Client) ChatJSONImages(ctx context.Context, system, user string, images [][]byte, schemaName string, schema, out any) error {
+	var content any = user
+	if len(images) > 0 {
+		parts := []map[string]any{{"type": "text", "text": user}}
+		for _, img := range images {
+			parts = append(parts, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]string{"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(img)},
+			})
+		}
+		content = parts
+	}
 	body, err := json.Marshal(map[string]any{
 		"model":       c.Model,
 		"temperature": 0,
-		"messages":    []message{{"system", system}, {"user", user}},
+		"messages":    []message{{"system", system}, {"user", content}},
 		"response_format": map[string]any{
 			"type": "json_schema",
 			"json_schema": map[string]any{
@@ -79,7 +98,11 @@ func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, 
 	}
 	var parsed struct {
 		Choices []struct {
-			Message message `json:"message"`
+			Message struct {
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				Reasoning        string `json:"reasoning"`
+			} `json:"message"`
 		} `json:"choices"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
@@ -88,7 +111,14 @@ func (c *Client) ChatJSON(ctx context.Context, system, user, schemaName string, 
 	if len(parsed.Choices) == 0 {
 		return fmt.Errorf("llm: response has no choices")
 	}
-	if err := json.Unmarshal([]byte(parsed.Choices[0].Message.Content), out); err != nil {
+	msg := parsed.Choices[0].Message
+	answer := msg.Content
+	if strings.TrimSpace(answer) == "" {
+		// LM Studio puts the structured answer of a thinking model, such as
+		// Qwen, in reasoning_content and leaves content empty.
+		answer = cmp.Or(msg.ReasoningContent, msg.Reasoning)
+	}
+	if err := json.Unmarshal([]byte(answer), out); err != nil {
 		return fmt.Errorf("llm: decode structured output: %w", err)
 	}
 	return nil

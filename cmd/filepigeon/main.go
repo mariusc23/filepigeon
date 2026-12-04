@@ -248,6 +248,9 @@ func (a *app) planner(cfg *config.Config, f config.Folder, ff *folderFlags, stor
 	}
 	if !f.MetadataOnly {
 		model.Extract = extract.Default()
+		if provider.Vision {
+			model.Images = extract.Images{MaxSide: 1280}
+		}
 	}
 	p.Model = &llm.Cached{Model: model, Cache: store}
 	return p, nil

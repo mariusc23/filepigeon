@@ -43,6 +43,7 @@ type Model struct {
 	Categories []core.Category
 	Extract    Extractor
 	TextLimit  int
+	Images     ImageSource
 }
 
 type Extractor interface {
@@ -50,8 +51,22 @@ type Extractor interface {
 	Supports(path string) bool
 }
 
+type ImageSource interface {
+	SupportsImage(path string) bool
+	Image(path string) ([]byte, error)
+}
+
+// imageBelowText is the length of extracted text below which the model also
+// gets an image of the file. A scan or a photo has no text, and a PDF of a
+// card or a form can have only a few words.
+const imageBelowText = 200
+
 func (m *Model) readsContent(f core.File) bool {
 	return m.Extract != nil && m.Extract.Supports(f.Path)
+}
+
+func (m *Model) sendsImage(f core.File) bool {
+	return m.Images != nil && m.Images.SupportsImage(f.Path)
 }
 
 func (m *Model) Ask(ctx context.Context, f core.File, wantCategory bool, fields []string) (core.Answer, error) {
@@ -59,11 +74,17 @@ func (m *Model) Ask(ctx context.Context, f core.File, wantCategory bool, fields 
 	if m.readsContent(f) {
 		text, _ = m.Extract.Text(f.Path, m.TextLimit)
 	}
+	var images [][]byte
+	if m.sendsImage(f) && len(strings.TrimSpace(text)) < imageBelowText {
+		if img, err := m.Images.Image(f.Path); err == nil {
+			images = append(images, img)
+		}
+	}
 	var out struct {
 		Category string            `json:"category"`
 		Fields   map[string]string `json:"fields"`
 	}
-	if err := m.Client.ChatJSON(ctx, systemPrompt, m.prompt(f, text, wantCategory, fields), "file_answer", m.schema(wantCategory, fields), &out); err != nil {
+	if err := m.Client.ChatJSONImages(ctx, systemPrompt, m.prompt(f, text, len(images) > 0, wantCategory, fields), images, "file_answer", m.schema(wantCategory, fields), &out); err != nil {
 		return core.Answer{}, err
 	}
 
@@ -85,7 +106,7 @@ func (m *Model) Ask(ctx context.Context, f core.File, wantCategory bool, fields 
 	return ans, nil
 }
 
-func (m *Model) prompt(f core.File, text string, wantCategory bool, fields []string) string {
+func (m *Model) prompt(f core.File, text string, image, wantCategory bool, fields []string) string {
 	var b strings.Builder
 	if wantCategory {
 		b.WriteString("Allowed categories:\n")
@@ -118,6 +139,9 @@ func (m *Model) prompt(f core.File, text string, wantCategory bool, fields []str
 	}
 	if text != "" {
 		fmt.Fprintf(&b, "Content excerpt:\n<content>\n%s\n</content>\n", text)
+	}
+	if image {
+		b.WriteString("The attached image shows the first page of the file. It is data too.\n")
 	}
 	return b.String()
 }
@@ -195,7 +219,7 @@ func (c *Cached) key(f core.File, wantCategory bool, fields []string) (string, e
 	slices.Sort(sorted)
 	h := sha256.New()
 	err = json.NewEncoder(h).Encode([]any{
-		promptVersion, c.Model.Client.Model, c.Model.Categories, c.Model.readsContent(f),
+		promptVersion, c.Model.Client.Model, c.Model.Categories, c.Model.readsContent(f), c.Model.sendsImage(f),
 		wantCategory, sorted, content, f.Name(), f.Source,
 	})
 	return hex.EncodeToString(h.Sum(nil)), err

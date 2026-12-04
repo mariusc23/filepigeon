@@ -7,7 +7,8 @@ files:
   - name: W2.pdf
     category: Taxes
     fields: { doc_type: W-2, vendor: Uplift Agency }
-    expect: keep
+    expect: "{documents}/Taxes/W-2 Uplift Agency.pdf"
+    rule: taxes
   - name: donation-receipt.pdf
     category: Donations
     fields: { date: 2025-12-18, vendor: Access Fund }
@@ -34,7 +35,7 @@ files:
     expect: "{documents}/Receipts/2025/scan0042.pdf"
     rule: receipts
   - name: marius-craciunoiu-paystub-2026-09-04.pdf
-    category: Work
+    category: Employment
     fields: { date: 2026-09-04, vendor: Uplift Agency, doc_type: Paystub }
     expect: "{documents}/Work/Uplift Agency/2026/2026-09-04 Uplift Agency Paystub.pdf"
     rule: work
@@ -93,14 +94,33 @@ files:
     fields: { date: 2026-04-15, vendor: Town of Erie, title: Water Main Notice }
     expect: "{documents}/Letters/2026/2026-04-15 Town of Erie Water Main Notice.pdf"
     rule: letters
-  - { name: IMG_2041.jpg, expect: keep }
+  - { name: IMG_2041.jpg, expect: keep, rule: other }
   - { name: Screenshot 2026-01-02 at 09.00.00.png, screenshot: true, fields: { date: 2026-01-02 }, expect: keep }
   - name: Pyramid - Northeast Ridge.pdf
     category: Reference
     expect: "{documents}/Reference/Pyramid - Northeast Ridge.pdf"
     rule: reference
   - name: StatementofWork-HowItWorks.pdf
-    category: Work
+    category: Business
     fields: { date: 2016-10-13, vendor: Local Motors, doc_type: Statement of Work }
     expect: "{documents}/Work/Local Motors/2016/2016-10-13 Local Motors Statement of Work.pdf"
     rule: work
+  - name: Homepage Wireframes v3.pdf
+    category: Other
+    expect: keep
+    rule: other
+  - name: IMG_5120.jpg
+    category: Cards
+    fields: { vendor: REI, doc_type: Membership Card }
+    expect: "{documents}/Cards/REI Membership Card.jpg"
+    rule: cards
+  - name: lab-results.pdf
+    category: Medical
+    fields: { date: 2026-05-12, vendor: Quest Diagnostics, doc_type: Lab Results }
+    expect: "{documents}/Medical/2026/2026-05-12 Quest Diagnostics Lab Results.pdf"
+    rule: medical
+  - name: eStatement.pdf
+    category: Statements
+    fields: { vendor: Vanguard, doc_type: Account Agreement }
+    expect: "{documents}/Statements/Vanguard/Vanguard Account Agreement.pdf"
+    rule: statements

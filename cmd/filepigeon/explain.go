@@ -156,6 +156,8 @@ func ruleTarget(r core.Rule) string {
 	switch {
 	case r.Trash:
 		parts = append(parts, "trash")
+	case r.Keep:
+		parts = append(parts, "keep")
 	case !r.Dir.IsZero():
 		parts = append(parts, "move to "+r.Dir.String())
 	case r.Category != "":

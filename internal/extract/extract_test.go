@@ -2,8 +2,11 @@ package extract
 
 import (
 	"archive/zip"
+	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,5 +120,55 @@ func TestPDFTextIsOneLineAndLimited(t *testing.T) {
 	}
 	if got, _ := Default().Text(path, 7); got != "COMCAST" {
 		t.Fatalf("limit: got %q", got)
+	}
+}
+
+func TestImageShrinksAPhotoToMaxSideAsJPEG(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "card.png")
+	src := image.NewRGBA(image.Rect(0, 0, 3000, 1000))
+	for i := range src.Pix {
+		src.Pix[i] = 200
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, src); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	data, err := Images{MaxSide: 1280}.Image(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil || format != "jpeg" || got.Bounds().Dx() != 1280 || got.Bounds().Dy() != 426 {
+		t.Fatalf("format %s, bounds %v, %v", format, got.Bounds(), err)
+	}
+	if r, _, _, _ := got.At(640, 213).RGBA(); r>>8 < 190 || r>>8 > 210 {
+		t.Fatalf("average of a flat image changed its color: %d", r>>8)
+	}
+}
+
+func TestImageRendersTheFirstPageOfAPDF(t *testing.T) {
+	if _, err := exec.LookPath("pdftoppm"); err != nil {
+		t.Skip("pdftoppm is not installed")
+	}
+	path := filepath.Join(t.TempDir(), "scan.pdf")
+	if err := os.WriteFile(path, minimalPDF("Insurance card"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	im := Images{MaxSide: 400}
+	if !im.SupportsImage(path) || im.SupportsImage("/x/notes.docx") {
+		t.Fatal("SupportsImage does not follow the file type")
+	}
+	data, err := im.Image(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil || format != "jpeg" || max(got.Bounds().Dx(), got.Bounds().Dy()) != 400 {
+		t.Fatalf("format %s, bounds %v, %v", format, got.Bounds(), err)
 	}
 }

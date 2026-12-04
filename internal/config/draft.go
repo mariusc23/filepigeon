@@ -482,6 +482,9 @@ func actionFlow(a RuleAction) string {
 	if a.Trash {
 		return "trash"
 	}
+	if a.Keep {
+		return "keep"
+	}
 	var parts []string
 	for _, s := range [][2]string{{"move", a.Move}, {"category", a.Category}, {"rename", a.Rename}} {
 		if s[1] != "" {

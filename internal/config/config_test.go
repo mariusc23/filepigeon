@@ -226,6 +226,7 @@ func TestCompileRejectsBadRules(t *testing.T) {
 	for name, r := range map[string]Rule{
 		"no action":         {Match: ext},
 		"trash and move":    {Match: ext, Action: RuleAction{Trash: true, Move: "/x"}},
+		"keep and rename":   {Match: ext, Action: RuleAction{Keep: true, Rename: "{date}"}},
 		"move and category": {Match: ext, Action: RuleAction{Move: "/x", Category: "Y"}},
 		"category path":     {Match: ext, Action: RuleAction{Category: "../x"}},
 		"bad type":          {Match: Match{Type: StringList{"spreadsheet"}}, Action: RuleAction{Trash: true}},
@@ -273,5 +274,26 @@ func TestParseSchedule(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("%q: %v", spec, err)
 		}
+	}
+}
+
+func TestKeepActionParsesCompilesAndWritesBack(t *testing.T) {
+	cfg, err := Parse("config.yaml", []byte("rules:\n  other:\n    match: { ext: pdf }\n    action: keep\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.Rules["other"]
+	if !r.Action.Keep || r.Action.Trash {
+		t.Fatalf("action %+v", r.Action)
+	}
+	compiled, err := r.Compile("other")
+	if err != nil || !compiled.Keep {
+		t.Fatalf("compiled %+v, %v", compiled, err)
+	}
+	if got := actionFlow(r.Action); got != "keep" {
+		t.Fatalf("actionFlow = %q", got)
+	}
+	if _, err := Parse("config.yaml", []byte("rules:\n  other:\n    match: { ext: pdf }\n    action: stay\n")); err == nil {
+		t.Fatal("an unknown scalar action parsed")
 	}
 }

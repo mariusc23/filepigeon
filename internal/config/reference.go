@@ -117,6 +117,10 @@ var docs = map[string]doc{
 		text:    "The model id, as /models lists it.",
 		example: `"qwen3:8b"`,
 	},
+	"providers.vision": {
+		text:    "The model can read images. Then a photo, or a PDF with almost no text such as a scan, goes to the model as an image of its first page. A PDF needs pdftoppm, which comes with pdftotext.",
+		example: "true",
+	},
 	"providers.api_key_env": {
 		text:    "The environment variable that holds the API key. Leave it out for a local server.",
 		example: "OPENROUTER_API_KEY",
@@ -243,8 +247,8 @@ var docs = map[string]doc{
 		example: "[linux]",
 	},
 	"rules.action": {
-		text:   "What to do with a matching file: trash, or a mapping with move, rename, category or tag.",
-		values: []string{"trash"},
+		text:   "What to do with a matching file: trash, keep, or a mapping with move, rename, category or tag. keep leaves the file where it is, with its name, and no later rule applies.",
+		values: []string{"trash", "keep"},
 	},
 	"rules.action.move": {
 		text:     "The folder template to move the file to. A relative folder is inside the folder's dest. It can start with ~/ or a place: \"{documents}/Finance\".",

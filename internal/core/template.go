@@ -17,10 +17,15 @@ type Template struct {
 }
 
 type templatePart struct {
-	literal string
-	field   string
-	format  string
+	literal  string
+	field    string
+	format   string
+	optional bool
 }
+
+// dropped marks the place of an optional field that has no value. Render
+// removes it, and the path element that it leaves empty.
+const dropped = "\x00"
 
 func ParseTemplate(s string) (Template, error) {
 	t := Template{raw: s}
@@ -42,12 +47,13 @@ func ParseTemplate(s string) (Template, error) {
 		if end < 0 {
 			return Template{}, fmt.Errorf("template %q: missing }", t.raw)
 		}
-		field, format, _ := strings.Cut(s[open+1:open+end], ":")
+		inner, optional := strings.CutSuffix(strings.TrimSpace(s[open+1:open+end]), "?")
+		field, format, _ := strings.Cut(inner, ":")
 		field = strings.TrimSpace(field)
-		if field == "" || strings.ContainsAny(field, "{ ") {
+		if field == "" || strings.ContainsAny(field, "{ ?") {
 			return Template{}, fmt.Errorf("template %q: bad field %q", t.raw, field)
 		}
-		t.parts = append(t.parts, templatePart{field: field, format: strings.TrimSpace(format)})
+		t.parts = append(t.parts, templatePart{field: field, format: strings.TrimSpace(format), optional: optional})
 		s = s[open+end+1:]
 	}
 	return t, nil
@@ -112,19 +118,39 @@ func (t Template) Render(v Values) (string, bool) {
 			continue
 		}
 		val := cleanValue(v[p.field])
-		if val == "" {
+		if val != "" && p.format != "" {
+			if d, err := time.Parse(time.DateOnly, val); err == nil {
+				val = d.Format(dateTokens.Replace(p.format))
+			} else {
+				val = ""
+			}
+		}
+		switch {
+		case val != "":
+			b.WriteString(val)
+		case p.optional:
+			b.WriteString(dropped)
+		default:
 			return "", false
 		}
-		if p.format != "" {
-			d, err := time.Parse(time.DateOnly, val)
-			if err != nil {
-				return "", false
-			}
-			val = d.Format(dateTokens.Replace(p.format))
-		}
-		b.WriteString(val)
 	}
-	return b.String(), true
+	s := b.String()
+	if !strings.Contains(s, dropped) {
+		return s, true
+	}
+	var elems []string
+	for _, elem := range strings.Split(s, "/") {
+		if strings.Contains(elem, dropped) {
+			elem = strings.Join(strings.Fields(strings.ReplaceAll(elem, dropped, " ")), " ")
+			elem = strings.Trim(elem, " -_,.")
+			if elem == "" {
+				continue
+			}
+		}
+		elems = append(elems, elem)
+	}
+	s = strings.Join(elems, "/")
+	return s, s != ""
 }
 
 // cleanValue makes a value safe to put in a path. Values come from the model,

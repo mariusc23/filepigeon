@@ -55,6 +55,7 @@ type Provider struct {
 	URL       string `yaml:"url"`
 	Model     string `yaml:"model"`
 	APIKeyEnv string `yaml:"api_key_env"`
+	Vision    bool   `yaml:"vision"`
 }
 
 type Folder struct {

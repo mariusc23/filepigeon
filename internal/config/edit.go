@@ -338,5 +338,8 @@ func AddProvider(data []byte, name string, p Provider) ([]byte, error) {
 	if p.APIKeyEnv != "" {
 		block = append(block, "api_key_env: "+quote(p.APIKeyEnv))
 	}
+	if p.Vision {
+		block = append(block, "vision: true")
+	}
 	return AddEntry(data, []string{"providers"}, name, block)
 }

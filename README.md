@@ -153,7 +153,10 @@ rules:
   on macOS, xattr tags on Linux).
 - **Templates** use file fields (`name`, `ext`, `created`, `modified`,
   `taken`, `source`, `category`) and the fields that the model fills, such as
-  `date` and `vendor`. Dates take a format: `{created:yyyy-mm}`.
+  `date` and `vendor`. Dates take a format: `{created:yyyy-mm}`. A file
+  without a value for a field keeps its place or name, unless the field is
+  optional: `Medical/{person?}/{date:yyyy?}` puts a file with no person in
+  `Medical/2025`.
 - **Places:** `{home}`, `{desktop}`, `{documents}`, `{downloads}`, `{music}`,
   `{pictures}`, `{videos}`, `{screenshots}` and `{volumes}`. Put quotes
   around a value that starts with a place, because YAML reads a bare
